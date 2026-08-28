@@ -1,0 +1,32 @@
+groups:
+  - name: valueinsoft-billing-instapay
+    rules:
+      - alert: InstaPayReceiptReplaySpike
+        expr: |
+          (
+            sum(increase(valueinsoft_billing_instapay_receipts_total{outcome="replay"}[15m]))
+            /
+            clamp_min(sum(increase(valueinsoft_billing_instapay_receipts_total[15m])), 1)
+          ) > 0.5
+          and sum(increase(valueinsoft_billing_instapay_receipts_total[15m])) >= 10
+        for: 10m
+        labels:
+          severity: warning
+          service: valueinsoft-backend
+          domain: billing
+        annotations:
+          summary: "InstaPay receipt idempotent replays are unusually high"
+          description: "More than half of at least 10 receipt submissions in 15 minutes were replays. Check client retry behavior and duplicate user submissions."
+          runbook_url: "docs/production-readiness/BILLING_INSTAPAY_RUNBOOK.md"
+
+      - alert: InstaPayReceiptReviewBacklogObserved
+        expr: max(valueinsoft_billing_instapay_pending_receipts) > 25
+        for: 30m
+        labels:
+          severity: warning
+          service: valueinsoft-backend
+          domain: billing
+        annotations:
+          summary: "Observed InstaPay receipt review backlog is above 25"
+          description: "The latest platform review query observed more than 25 pending receipts for at least 30 minutes. Verify reviewer capacity and bank reconciliation availability."
+          runbook_url: "docs/production-readiness/BILLING_INSTAPAY_RUNBOOK.md"
