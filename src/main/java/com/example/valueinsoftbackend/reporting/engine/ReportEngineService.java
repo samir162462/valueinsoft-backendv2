@@ -4,17 +4,15 @@ import com.example.valueinsoftbackend.ExceptionPack.ApiException;
 import com.example.valueinsoftbackend.reporting.model.ReportDefinitionModels.ReportDefinition;
 import com.example.valueinsoftbackend.reporting.model.ReportDefinitionModels.ReportField;
 import com.example.valueinsoftbackend.reporting.model.ReportDefinitionModels.SourceMode;
+import com.example.valueinsoftbackend.reporting.reconciliation.ReportReconciliationService;
 import com.example.valueinsoftbackend.reporting.registry.ReportRegistry;
+import com.example.valueinsoftbackend.reporting.snapshot.ReportSnapshotService;
 import com.example.valueinsoftbackend.reporting.security.ReportAccessService;
 import com.example.valueinsoftbackend.reporting.security.ReportAccessService.ReportScope;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Propagation;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
@@ -52,25 +50,34 @@ public class ReportEngineService {
     private final ReportRegistry registry;
     private final ReportAccessService accessService;
     private final ReportSqlCompiler compiler;
-    private final NamedParameterJdbcTemplate namedJdbc;
+    private final ReportQueryExecutor queryExecutor;
+    private final ReportReconciliationService reconciliationService;
+    private final ReportSnapshotService snapshotService;
     private final JdbcTemplate jdbcTemplate;
-    private final int statementTimeoutSeconds;
 
     public ReportEngineService(ReportRegistry registry,
                                ReportAccessService accessService,
                                ReportSqlCompiler compiler,
-                               NamedParameterJdbcTemplate namedJdbc,
-                               JdbcTemplate jdbcTemplate,
-                               @Value("${vls.reporting.query-timeout-seconds:20}") int statementTimeoutSeconds) {
+                               ReportQueryExecutor queryExecutor,
+                               ReportReconciliationService reconciliationService,
+                               ReportSnapshotService snapshotService,
+                               JdbcTemplate jdbcTemplate) {
         this.registry = registry;
         this.accessService = accessService;
         this.compiler = compiler;
-        this.namedJdbc = namedJdbc;
+        this.queryExecutor = queryExecutor;
+        this.reconciliationService = reconciliationService;
+        this.snapshotService = snapshotService;
         this.jdbcTemplate = jdbcTemplate;
-        this.statementTimeoutSeconds = Math.max(1, statementTimeoutSeconds);
     }
 
-    @Transactional(readOnly = true, propagation = Propagation.REQUIRES_NEW)
+    /**
+     * Deliberately NOT {@code @Transactional}. The read owns its own read-only
+     * transaction inside {@link ReportQueryExecutor}; the audit row and the
+     * freshness lookup must run outside it, because a write inside a read-only
+     * PostgreSQL transaction aborts that transaction and every statement after
+     * it.
+     */
     public ReportResult run(String authenticatedName, String reportKey, ReportRunCommand command) {
         long startedAt = System.currentTimeMillis();
         ReportDefinition definition = registry.require(reportKey);
@@ -81,20 +88,43 @@ public class ReportEngineService {
         ReportSqlCompiler.ReportRunRequest request = normalize(definition, command, scope);
         ReportSqlCompiler.CompiledReport compiled = compiler.compile(definition, request, scope);
 
-        // Bound the query at the database, not just in Java: a runaway plan
-        // must not hold a connection that checkout also needs.
-        jdbcTemplate.execute("SET LOCAL statement_timeout = " + (statementTimeoutSeconds * 1000));
-
+        // The read runs in its own read-only transaction inside
+        // ReportQueryExecutor. Everything below this line — audit, freshness —
+        // therefore runs on a clean, writable connection. Do not inline the
+        // execution back into this method: an audit INSERT inside a read-only
+        // transaction fails with 25006 and poisons the transaction, so the
+        // next read returns 25P02 and a successful report becomes a 500.
         List<ReportField> projection = compiled.projection();
+
+        // Closed fiscal periods are frozen. If this exact question has been
+        // asked before over a hard-closed window, return the stored answer:
+        // a statement that was printed and filed must not disagree with the
+        // system a month later because a late journal landed.
+        String scopeHash = snapshotService.scopeHash(scope);
+        String filterHash = filterHash(request);
+        boolean periodClosed = definition.requiresDateRange()
+                && snapshotService.isClosedPeriod(scope.companyId(), request.dateFrom(), request.dateTo());
+
+        if (periodClosed) {
+            ReportSnapshotService.StoredSnapshot stored = snapshotService.find(
+                    scope.companyId(), definition.reportKey(), definition.definitionVersion(),
+                    request.dateFrom(), request.dateTo(), scopeHash, filterHash);
+            if (stored != null) {
+                logExecution(scope, definition, request, compiled, stored.rows().size(), false,
+                        System.currentTimeMillis() - startedAt, "ok", null, authenticatedName);
+                return new ReportResult(
+                        definition, scope, compiled.sourceMode(), projection,
+                        stored.rows(), stored.totals(), false,
+                        System.currentTimeMillis() - startedAt,
+                        request.dateFrom(), request.dateTo(),
+                        stored.generatedAt(),
+                        ReportReconciliationService.Reconciliation.notApplicable());
+            }
+        }
+
         List<Map<String, Object>> rows;
         try {
-            rows = namedJdbc.query(compiled.sql(), compiled.parameters(), (rs, i) -> {
-                Map<String, Object> row = new LinkedHashMap<>(projection.size());
-                for (ReportField field : projection) {
-                    row.put(field.fieldKey(), rs.getObject(field.fieldKey()));
-                }
-                return row;
-            });
+            rows = queryExecutor.execute(compiled);
         } catch (RuntimeException e) {
             logExecution(scope, definition, request, compiled, 0, false,
                     System.currentTimeMillis() - startedAt, "error", errorCode(e), authenticatedName);
@@ -109,6 +139,33 @@ public class ReportEngineService {
         }
 
         Map<String, BigDecimal> totals = computeTotals(compiled.measures(), rows);
+        Instant freshness = resolveFreshness(scope.companyId(), compiled.sourceMode());
+
+        // Cross-check against the ledger. Runs after the read-only transaction
+        // has closed, alongside the audit write, and can only ever downgrade
+        // the badge — never fail the report.
+        ReportReconciliationService.Reconciliation reconciliation = truncated
+                // A truncated page's totals are a partial sum, so comparing
+                // them to the full GL would report a variance that is an
+                // artefact of paging rather than a real disagreement.
+                ? ReportReconciliationService.Reconciliation.notApplicable()
+                : reconciliationService.check(
+                        definition.reportKey(),
+                        definition.reconciliationRuleKey(),
+                        scope,
+                        request.dateFrom(),
+                        request.dateTo(),
+                        totals);
+
+        // Freeze it, but never a partial page — a truncated result stored as
+        // the permanent answer for a closed month would be worse than no
+        // snapshot at all.
+        if (periodClosed && !truncated) {
+            snapshotService.store(
+                    scope.companyId(), definition.reportKey(), definition.definitionVersion(),
+                    request.dateFrom(), request.dateTo(), scopeHash, filterHash,
+                    rows, totals, authenticatedName);
+        }
 
         long elapsed = System.currentTimeMillis() - startedAt;
         logExecution(scope, definition, request, compiled, rows.size(), truncated, elapsed,
@@ -125,7 +182,8 @@ public class ReportEngineService {
                 elapsed,
                 request.dateFrom(),
                 request.dateTo(),
-                resolveFreshness(scope.companyId(), compiled.sourceMode()));
+                freshness,
+                reconciliation);
     }
 
     // -----------------------------------------------------------------
@@ -171,37 +229,11 @@ public class ReportEngineService {
      * must degrade to the definition default, not break every report.
      */
     private int effectiveMaxRangeDays(ReportDefinition definition, ReportScope scope) {
-        Integer planLimit = readIntLimit(scope.entitlement().limitsJson(), "max_range_days");
+        Integer planLimit = scope.entitlement().intLimit("max_range_days");
         if (planLimit == null || planLimit <= 0) {
             return definition.maxRangeDays();
         }
         return Math.min(definition.maxRangeDays(), planLimit);
-    }
-
-    private Integer readIntLimit(String limitsJson, String key) {
-        if (limitsJson == null || limitsJson.isBlank()) {
-            return null;
-        }
-        try {
-            int idx = limitsJson.indexOf('"' + key + '"');
-            if (idx < 0) {
-                return null;
-            }
-            int colon = limitsJson.indexOf(':', idx);
-            if (colon < 0) {
-                return null;
-            }
-            int end = colon + 1;
-            while (end < limitsJson.length() && (Character.isDigit(limitsJson.charAt(end))
-                    || Character.isWhitespace(limitsJson.charAt(end)))) {
-                end++;
-            }
-            String raw = limitsJson.substring(colon + 1, end).trim();
-            return raw.isEmpty() ? null : Integer.parseInt(raw);
-        } catch (RuntimeException e) {
-            log.debug("Unparsable plan limits payload for key {}", key);
-            return null;
-        }
     }
 
     // -----------------------------------------------------------------
@@ -262,18 +294,21 @@ public class ReportEngineService {
                               String errorCode,
                               String authenticatedName) {
         try {
-            Integer[] branchIds = scope.branchIds().toArray(new Integer[0]);
             jdbcTemplate.update("""
                     INSERT INTO public.report_execution_log
                         (company_id, report_key, executed_by, scope_branch_ids, scope_narrowed,
                          filter_hash, source_mode, view_mode, row_count, truncated,
                          duration_ms, cache_hit, outcome, error_code)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?::int[], ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     scope.companyId(),
                     definition.reportKey(),
                     authenticatedName,
-                    branchIds,
+                    // Bound as a text literal and cast, not as Integer[]:
+                    // PgJDBC cannot infer a SQL type for a Java array and
+                    // throws "Can't infer the SQL type to use for an instance
+                    // of [Ljava.lang.Integer;".
+                    toPostgresIntArrayLiteral(scope.branchIds()),
                     scope.scopeNarrowed(),
                     filterHash(request),
                     compiled.sourceMode().dbValue(),
@@ -288,6 +323,25 @@ public class ReportEngineService {
             // Audit must never fail the request it is auditing.
             log.warn("Could not write report_execution_log for {}: {}", definition.reportKey(), e.getMessage());
         }
+    }
+
+    /**
+     * Renders a branch list as a PostgreSQL array literal, e.g. {@code {11,22}}.
+     * Values are ints resolved by the engine, never client input, so there is
+     * nothing to escape.
+     */
+    private String toPostgresIntArrayLiteral(List<Integer> values) {
+        if (values == null || values.isEmpty()) {
+            return "{}";
+        }
+        StringBuilder literal = new StringBuilder("{");
+        for (int i = 0; i < values.size(); i++) {
+            if (i > 0) {
+                literal.append(',');
+            }
+            literal.append(values.get(i).intValue());
+        }
+        return literal.append('}').toString();
     }
 
     /**
@@ -376,7 +430,8 @@ public class ReportEngineService {
                                long durationMs,
                                LocalDate dateFrom,
                                LocalDate dateTo,
-                               Instant dataFreshness) {
+                               Instant dataFreshness,
+                               ReportReconciliationService.Reconciliation reconciliation) {
 
         public List<String> columnKeys() {
             List<String> keys = new ArrayList<>(projection.size());

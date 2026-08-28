@@ -50,10 +50,13 @@ public class InventoryOperationService {
     @Transactional
     public CommandResult createDraft(String actorName, InventoryOperationModels.CreateRequest request) {
         validateCreate(request);
-        Map<Long, String> baseUoms = resolveBaseUoms(request);
         String actor = normalizeActor(actorName);
         String key = request.idempotencyKey().trim();
-        String requestHash = hash(canonicalCreatePayload(request, baseUoms));
+        // Idempotency is a property of the submitted command, not of mutable
+        // catalog state. Calculate and check the request-only hash before
+        // looking up products so a completed response can still be replayed
+        // after a product is archived or its catalog metadata changes.
+        String requestHash = hash(canonicalCreatePayload(request));
 
         repository.claimCommand(
                 request.companyId(), request.branchId(), null, CommandType.CREATE.name(),
@@ -66,6 +69,8 @@ public class InventoryOperationService {
         if (replay != null) {
             return new CommandResult(withActions(actor, replay), true);
         }
+
+        Map<Long, String> baseUoms = resolveBaseUoms(request);
 
         LocalDate documentDate = request.documentDate() == null ? LocalDate.now() : request.documentDate();
         String documentNumber = repository.nextDocumentNumber(
@@ -598,14 +603,13 @@ public class InventoryOperationService {
     }
 
     private CanonicalCreatePayload canonicalCreatePayload(
-            InventoryOperationModels.CreateRequest request,
-            Map<Long, String> baseUoms) {
+            InventoryOperationModels.CreateRequest request) {
         List<CanonicalLinePayload> lines = request.lines().stream()
                 .map(line -> new CanonicalLinePayload(
                         line.productId(),
                         resolveDirection(request.documentType(), line.direction()).name(),
                         canonicalDecimal(line.requestedQuantity()),
-                        effectiveBaseUom(line, baseUoms),
+                        normalizeUpper(line.uomCode()),
                         blankToNull(line.reasonCode()),
                         line.metadata() == null ? Map.of() : line.metadata()))
                 .toList();

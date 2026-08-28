@@ -21,6 +21,8 @@ import java.util.List;
 @Slf4j
 public class DbClient {
 
+    private static final int MAX_LOOKUP_ROWS = 50;
+    private static final int MAX_PLATFORM_DETAIL_ROWS = 1000;
     private final JdbcTemplate jdbcTemplate;
 
     public DbClient(JdbcTemplate jdbcTemplate) {
@@ -54,78 +56,121 @@ public class DbClient {
         return jdbcTemplate.update(query, status, status, actorName, clientId);
     }
 
-    public ResponseEntity<ArrayList<Client>> getClientByPhoneNumberOrName(int companyId, String phone, String name, Timestamp date, String shiftStartTime, int branchId) {
+    public ResponseEntity<ArrayList<Client>> getClientByPhoneNumberOrName(int companyId, String phone, String name,
+                                                                          Timestamp date, String shiftStartTime,
+                                                                          List<Integer> branchIds) {
+        return getClientByPhoneNumberOrName(
+                companyId, phone, name, date, shiftStartTime, branchIds, MAX_LOOKUP_ROWS);
+    }
+
+    public ResponseEntity<ArrayList<Client>> getClientByPhoneNumberOrName(int companyId, String phone, String name,
+                                                                          Timestamp date, String shiftStartTime,
+                                                                          List<Integer> branchIds, int maxRows) {
         try {
             StringBuilder queryBuilder = new StringBuilder(
-                    "SELECT c_id, \"clientName\", \"clientPhone\", gender, description, \"branchId\", \"registeredTime\" FROM ")
+                    "SELECT c.c_id, c.\"clientName\", c.\"clientPhone\", c.gender, c.description, " +
+                            "c.\"branchId\", b.\"branchName\", c.\"registeredTime\" FROM ")
                     .append(TenantSqlIdentifiers.clientTable(companyId))
+                    .append(" c LEFT JOIN public.\"Branch\" b ON b.\"branchId\" = c.\"branchId\"")
                     .append(" WHERE ");
             List<Object> params = new ArrayList<>();
 
-            if (branchId != 0) {
-                queryBuilder.append("\"branchId\" = ? AND ");
-                params.add(branchId);
-            }
+            appendBranchScope(queryBuilder, params, branchIds, true);
 
             if (name == null) {
-                queryBuilder.append("\"clientPhone\" = ?");
+                queryBuilder.append("c.\"clientPhone\" = ?");
                 params.add(phone);
             } else {
-                queryBuilder.append("\"clientName\" ILIKE ?");
+                queryBuilder.append("c.\"clientName\" ILIKE ?");
                 params.add("%" + name + "%");
             }
+
+            queryBuilder.append(" ORDER BY c.c_id DESC LIMIT ?");
+            params.add(Math.max(1, Math.min(maxRows, MAX_LOOKUP_ROWS)));
 
             List<Client> clients = jdbcTemplate.query(queryBuilder.toString(), params.toArray(), getClientRowMapper());
             return ResponseEntity.ok(new ArrayList<>(clients));
         } catch (Exception e) {
-            log.error("Failed to fetch clients for company {} branch {}", companyId, branchId, e);
+            log.error("Failed to fetch clients for company {} branches {}", companyId, branchIds, e);
             return ResponseEntity.noContent().build();
         }
     }
 
+    public ResponseEntity<ArrayList<Client>> getClientByPhoneNumberOrName(int companyId, String phone, String name,
+                                                                          Timestamp date, String shiftStartTime,
+                                                                          int branchId) {
+        return getClientByPhoneNumberOrName(
+                companyId,
+                phone,
+                name,
+                date,
+                shiftStartTime,
+                branchId == 0 ? null : List.of(branchId)
+        );
+    }
+
     public ArrayList<Client> getLatestClients(int companyId, int max, int branchId) {
+        return getLatestClients(companyId, max, branchId == 0 ? null : List.of(branchId));
+    }
+
+    public ArrayList<Client> getLatestClients(int companyId, int max, List<Integer> branchIds) {
+        return getLatestClients(companyId, max, branchIds, MAX_LOOKUP_ROWS);
+    }
+
+    public ArrayList<Client> getLatestClientsForPlatform(int companyId, int max, int branchId) {
+        return getLatestClients(
+                companyId,
+                max,
+                branchId == 0 ? null : List.of(branchId),
+                MAX_PLATFORM_DETAIL_ROWS);
+    }
+
+    private ArrayList<Client> getLatestClients(
+            int companyId, int max, List<Integer> branchIds, int hardLimit) {
         try {
             StringBuilder queryBuilder = new StringBuilder(
-                    "SELECT c_id, \"clientName\", \"clientPhone\", gender, description, \"branchId\", \"registeredTime\" FROM ")
-                    .append(TenantSqlIdentifiers.clientTable(companyId));
+                    "SELECT c.c_id, c.\"clientName\", c.\"clientPhone\", c.gender, c.description, " +
+                            "c.\"branchId\", b.\"branchName\", c.\"registeredTime\" FROM ")
+                    .append(TenantSqlIdentifiers.clientTable(companyId))
+                    .append(" c LEFT JOIN public.\"Branch\" b ON b.\"branchId\" = c.\"branchId\"");
 
             List<Object> params = new ArrayList<>();
-            if (branchId != 0) {
-                queryBuilder.append(" WHERE \"branchId\" = ?");
-                params.add(branchId);
-            }
+            appendBranchScope(queryBuilder, params, branchIds, false);
 
-            queryBuilder.append(" ORDER BY c_id DESC LIMIT ?");
-            params.add(max);
+            queryBuilder.append(" ORDER BY c.c_id DESC LIMIT ?");
+            params.add(Math.max(1, Math.min(max, hardLimit)));
 
             return new ArrayList<>(jdbcTemplate.query(queryBuilder.toString(), params.toArray(), getClientRowMapper()));
         } catch (Exception e) {
-            log.error("Failed to fetch latest clients for company {} branch {}", companyId, branchId, e);
+            log.error("Failed to fetch latest clients for company {} branches {}", companyId, branchIds, e);
             return new ArrayList<>();
         }
     }
 
     public Client getClientById(int companyId, int branchId, int clientId) {
+        return getClientById(companyId, branchId == 0 ? null : List.of(branchId), clientId);
+    }
+
+    public Client getClientById(int companyId, List<Integer> branchIds, int clientId) {
         try {
             StringBuilder queryBuilder = new StringBuilder(
-                    "SELECT c_id, \"clientName\", \"clientPhone\", gender, description, \"branchId\", \"registeredTime\" FROM ")
+                    "SELECT c.c_id, c.\"clientName\", c.\"clientPhone\", c.gender, c.description, " +
+                            "c.\"branchId\", b.\"branchName\", c.\"registeredTime\" FROM ")
                     .append(TenantSqlIdentifiers.clientTable(companyId))
+                    .append(" c LEFT JOIN public.\"Branch\" b ON b.\"branchId\" = c.\"branchId\"")
                     .append(" WHERE ");
 
             List<Object> params = new ArrayList<>();
-            if (branchId != 0) {
-                queryBuilder.append("\"branchId\" = ? AND ");
-                params.add(branchId);
-            }
+            appendBranchScope(queryBuilder, params, branchIds, true);
 
-            queryBuilder.append("c_id = ?");
+            queryBuilder.append("c.c_id = ?");
             params.add(clientId);
 
             return jdbcTemplate.queryForObject(queryBuilder.toString(), params.toArray(), getClientRowMapper());
         } catch (EmptyResultDataAccessException ex) {
             return null;
         } catch (Exception e) {
-            log.error("Failed to fetch client {} for company {} branch {}", clientId, companyId, branchId, e);
+            log.error("Failed to fetch client {} for company {} branches {}", clientId, companyId, branchIds, e);
             return null;
         }
     }
@@ -229,7 +274,38 @@ public class DbClient {
                 rs.getString("clientPhone"),
                 rs.getString("gender"),
                 rs.getString("description"),
+                rs.getInt("branchId"),
+                rs.getString("branchName"),
                 rs.getTimestamp("registeredTime")
         );
+    }
+
+    private void appendBranchScope(StringBuilder queryBuilder, List<Object> params,
+                                   List<Integer> branchIds, boolean whereAlreadyPresent) {
+        if (branchIds == null) {
+            return;
+        }
+
+        List<Integer> normalizedBranchIds = branchIds.stream()
+                .filter(branchId -> branchId != null && branchId > 0)
+                .distinct()
+                .toList();
+
+        if (!whereAlreadyPresent) {
+            queryBuilder.append(" WHERE ");
+        }
+
+        if (normalizedBranchIds.isEmpty()) {
+            queryBuilder.append("1 = 0");
+        } else {
+            queryBuilder.append("c.\"branchId\" IN (")
+                    .append(String.join(",", java.util.Collections.nCopies(normalizedBranchIds.size(), "?")))
+                    .append(")");
+            params.addAll(normalizedBranchIds);
+        }
+
+        if (whereAlreadyPresent) {
+            queryBuilder.append(" AND ");
+        }
     }
 }

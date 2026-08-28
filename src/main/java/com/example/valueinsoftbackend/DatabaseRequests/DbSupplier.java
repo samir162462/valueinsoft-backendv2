@@ -17,7 +17,6 @@ import com.example.valueinsoftbackend.Model.Supplier;
 import com.example.valueinsoftbackend.Model.SupplierBProduct;
 import com.example.valueinsoftbackend.util.TenantSqlIdentifiers;
 import com.google.gson.JsonObject;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.ResultSetExtractor;
@@ -37,7 +36,6 @@ import java.util.Map;
 import java.util.UUID;
 
 @Repository
-@Slf4j
 public class DbSupplier {
 
     private static final RowMapper<Supplier> SUPPLIER_ROW_MAPPER = (rs, rowNum) -> new Supplier(
@@ -95,7 +93,6 @@ public class DbSupplier {
     }
 
     public List<Supplier> getSuppliers(int branchId, int companyId) {
-        ensureSupplierLifecycleColumns(companyId, branchId);
         String sql = "SELECT \"supplierId\", \"SupplierName\", \"supplierPhone1\", \"supplierPhone2\", " +
                 "\"SupplierLocation\", \"suplierMajor\", \"supplierTotalSales\", \"supplierRemainig\", " +
                 "\"supplierStatus\", \"archivedAt\"::text AS \"archivedAt\", \"archivedBy\", \"archiveReason\" " +
@@ -104,7 +101,6 @@ public class DbSupplier {
     }
 
     public int addSupplier(String name, String phone1, String phone2, String location, String major, int branchId, int companyId) {
-        ensureSupplierLifecycleColumns(companyId, branchId);
         String sql = "INSERT INTO " + TenantSqlIdentifiers.supplierTable(companyId, branchId) +
                 " (\"SupplierName\", \"supplierPhone1\", \"supplierPhone2\", \"SupplierLocation\", \"suplierMajor\", " +
                 "\"normalizedSupplierName\", \"normalizedSupplierPhone1\") " +
@@ -122,7 +118,6 @@ public class DbSupplier {
     }
 
     public int updateSupplier(int supplierId, String name, String phone1, String phone2, String location, String major, int branchId, int companyId) {
-        ensureSupplierLifecycleColumns(companyId, branchId);
         String sql = "UPDATE " + TenantSqlIdentifiers.supplierTable(companyId, branchId) +
                 " SET \"SupplierName\" = ?, \"supplierPhone1\" = ?, \"supplierPhone2\" = ?, \"SupplierLocation\" = ?, \"suplierMajor\" = ?, " +
                 "\"normalizedSupplierName\" = ?, \"normalizedSupplierPhone1\" = ? " +
@@ -141,14 +136,12 @@ public class DbSupplier {
     }
 
     public int deleteSupplier(int supplierId, int branchId, int companyId) {
-        ensureSupplierLifecycleColumns(companyId, branchId);
         String sql = "DELETE FROM " + TenantSqlIdentifiers.supplierTable(companyId, branchId) +
                 " WHERE \"supplierId\" = ?";
         return jdbcTemplate.update(sql, supplierId);
     }
 
     public boolean supplierExists(int supplierId, int branchId, int companyId) {
-        ensureSupplierLifecycleColumns(companyId, branchId);
         String sql = "SELECT COUNT(*) FROM " + TenantSqlIdentifiers.supplierTable(companyId, branchId) +
                 " WHERE \"supplierId\" = ?";
         Integer count = jdbcTemplate.queryForObject(sql, Integer.class, supplierId);
@@ -156,7 +149,6 @@ public class DbSupplier {
     }
 
     public boolean supplierNameExists(String normalizedName, int excludedSupplierId, int branchId, int companyId) {
-        ensureSupplierLifecycleColumns(companyId, branchId);
         String sql = "SELECT COUNT(*) FROM " + TenantSqlIdentifiers.supplierTable(companyId, branchId) +
                 " WHERE COALESCE(\"normalizedSupplierName\", LOWER(REGEXP_REPLACE(TRIM(COALESCE(\"SupplierName\", '')), '\\s+', ' ', 'g'))) = ? " +
                 "AND (? <= 0 OR \"supplierId\" <> ?)";
@@ -164,7 +156,6 @@ public class DbSupplier {
     }
 
     public boolean supplierPrimaryPhoneExists(String normalizedPhone, int excludedSupplierId, int branchId, int companyId) {
-        ensureSupplierLifecycleColumns(companyId, branchId);
         String sql = "SELECT COUNT(*) FROM " + TenantSqlIdentifiers.supplierTable(companyId, branchId) +
                 " WHERE COALESCE(\"normalizedSupplierPhone1\", REGEXP_REPLACE(COALESCE(\"supplierPhone1\", ''), '[^0-9+]', '', 'g')) = ? " +
                 "AND (? <= 0 OR \"supplierId\" <> ?)";
@@ -172,7 +163,6 @@ public class DbSupplier {
     }
 
     public int archiveSupplier(int supplierId, int branchId, int companyId, String reason, Integer archivedBy) {
-        ensureSupplierLifecycleColumns(companyId, branchId);
         String sql = "UPDATE " + TenantSqlIdentifiers.supplierTable(companyId, branchId) +
                 " SET \"supplierStatus\" = 'archived', \"archivedAt\" = NOW(), \"archivedBy\" = ?, \"archiveReason\" = ? " +
                 "WHERE \"supplierId\" = ? AND COALESCE(\"supplierStatus\", 'active') <> 'archived'";
@@ -180,7 +170,6 @@ public class DbSupplier {
     }
 
     public int reactivateSupplier(int supplierId, int branchId, int companyId) {
-        ensureSupplierLifecycleColumns(companyId, branchId);
         String sql = "UPDATE " + TenantSqlIdentifiers.supplierTable(companyId, branchId) +
                 " SET \"supplierStatus\" = 'active' " +
                 "WHERE \"supplierId\" = ? AND COALESCE(\"supplierStatus\", 'active') = 'archived'";
@@ -188,7 +177,6 @@ public class DbSupplier {
     }
 
     public SupplierReferenceResponse getSupplierReferences(int supplierId, int branchId, int companyId) {
-        ensureSupplierLifecycleColumns(companyId, branchId);
         Map<String, Long> references = new LinkedHashMap<>();
         references.put("inventoryItems", countInventoryItems(companyId, supplierId));
         references.put("inventoryTransactions", countInventoryTransactions(companyId, branchId, supplierId));
@@ -407,6 +395,64 @@ public class DbSupplier {
         return jdbcTemplate.query(sql, INVENTORY_TRANSACTION_ROW_MAPPER, branchId, supplierId);
     }
 
+    public List<InventoryTransaction> findSupplierSalesPage(int branchId,
+                                                            int supplierId,
+                                                            int companyId,
+                                                            Timestamp beforeTime,
+                                                            Integer beforeId,
+                                                            int limit) {
+        int boundedLimit = Math.max(1, Math.min(limit, 201));
+        String cursorClause = beforeTime == null
+                ? ""
+                : """
+                  WHERE ("time" < ? OR ("time" = ? AND "transId" < ?))
+                  """;
+        String sql = ("""
+                WITH supplier_sales AS (
+                    SELECT
+                        ledger.stock_ledger_id AS "transId",
+                        ledger.product_id AS "productId",
+                        prod.product_name AS "productName",
+                        prod.serial AS "serial",
+                        COALESCE(ledger.actor_name, 'system') AS "userName",
+                        COALESCE(ledger.supplier_id, 0) AS "supplierId",
+                        CASE ledger.movement_type
+                            WHEN 'SALE_OUT' THEN 'Sold'
+                            WHEN 'BOUNCE_BACK_IN' THEN 'BounceBackInv'
+                            WHEN 'OPENING_BALANCE' THEN 'Add'
+                            WHEN 'MANUAL_STOCK_IN' THEN 'Add'
+                            WHEN 'MANUAL_STOCK_OUT' THEN 'Update'
+                            WHEN 'DAMAGED_OUT' THEN 'Damaged'
+                            ELSE ledger.movement_type
+                        END AS "transactionType",
+                        ledger.quantity_delta AS "NumItems",
+                        COALESCE(ledger.trans_total, 0) AS "transTotal",
+                        COALESCE(ledger.pay_type, '') AS "payType",
+                        ledger.created_at AS "time",
+                        COALESCE(ledger.remaining_amount, 0) AS "RemainingAmount",
+                        SUM(ledger.quantity_delta) OVER (
+                            PARTITION BY ledger.branch_id, ledger.product_id
+                            ORDER BY ledger.created_at ASC, ledger.stock_ledger_id ASC
+                        ) AS "runningBalance"
+                    FROM %s ledger
+                    JOIN %s prod ON prod.product_id = ledger.product_id
+                    WHERE ledger.branch_id = ? AND COALESCE(ledger.supplier_id, 0) = ?
+                )
+                SELECT * FROM supplier_sales
+                """ + cursorClause + """
+                ORDER BY "time" DESC, "transId" DESC LIMIT ?
+                """).formatted(
+                TenantSqlIdentifiers.inventoryStockLedgerTable(companyId),
+                TenantSqlIdentifiers.inventoryProductTable(companyId));
+        if (beforeTime == null) {
+            return jdbcTemplate.query(
+                    sql, INVENTORY_TRANSACTION_ROW_MAPPER, branchId, supplierId, boundedLimit);
+        }
+        return jdbcTemplate.query(
+                sql, INVENTORY_TRANSACTION_ROW_MAPPER,
+                branchId, supplierId, beforeTime, beforeTime, beforeId, boundedLimit);
+    }
+
     public List<SupplierBProduct> getSupplierBProduct(int branchId, int supplierId, int companyId) {
         String sql = "SELECT returned.\"sBPId\", returned.\"productId\", returned.\"supplierId\", returned.quantity, returned.cost, returned.\"userName\", returned.\"sPaid\", " +
                 "returned.\"time\", returned.\"desc\", returned.\"orderDetailsId\", " +
@@ -422,6 +468,47 @@ public class DbSupplier {
                 "WHERE returned.\"branchId\" = ? AND returned.\"supplierId\" = ? " +
                 "ORDER BY returned.\"time\" DESC, returned.\"sBPId\" DESC";
         return jdbcTemplate.query(sql, SUPPLIER_B_PRODUCT_ROW_MAPPER, companyId, branchId, supplierId);
+    }
+
+    public List<SupplierBProduct> findSupplierReturnsPage(int branchId,
+                                                          int supplierId,
+                                                          int companyId,
+                                                          Timestamp beforeTime,
+                                                          Integer beforeId,
+                                                          int limit) {
+        int boundedLimit = Math.max(1, Math.min(limit, 201));
+        String cursorClause = beforeTime == null
+                ? ""
+                : """
+                  AND (returned."time" < ?
+                       OR (returned."time" = ? AND returned."sBPId" < ?))
+                  """;
+        String sql = ("""
+                SELECT returned."sBPId", returned."productId", returned."supplierId",
+                       returned.quantity, returned.cost, returned."userName", returned."sPaid",
+                       returned."time", returned."desc", returned."orderDetailsId",
+                       fp.status AS "postingStatus", fp.posting_request_id AS "postingRequestId",
+                       fp.journal_entry_id AS "journalId", fp.last_error AS "postingFailureReason"
+                FROM %s returned
+                LEFT JOIN public.finance_posting_request fp
+                  ON fp.company_id = ?
+                 AND fp.branch_id = returned."branchId"
+                 AND fp.source_module = 'purchase'
+                 AND fp.source_type = 'supplier_return'
+                 AND fp.source_id = 'supplier-return-' || returned."sBPId"::text
+                WHERE returned."branchId" = ? AND returned."supplierId" = ?
+                """ + cursorClause + """
+                ORDER BY returned."time" DESC, returned."sBPId" DESC LIMIT ?
+                """).formatted(
+                TenantSqlIdentifiers.supplierBoughtProductTable(companyId));
+        if (beforeTime == null) {
+            return jdbcTemplate.query(
+                    sql, SUPPLIER_B_PRODUCT_ROW_MAPPER,
+                    companyId, branchId, supplierId, boundedLimit);
+        }
+        return jdbcTemplate.query(
+                sql, SUPPLIER_B_PRODUCT_ROW_MAPPER,
+                companyId, branchId, supplierId, beforeTime, beforeTime, beforeId, boundedLimit);
     }
 
     public SupplierBProduct addSupplierBProduct(SupplierBProduct supplierBProduct, int productId, int branchId, int companyId) {
@@ -451,57 +538,6 @@ public class DbSupplier {
         } catch (EmptyResultDataAccessException exception) {
             return null;
         }
-    }
-
-    private void ensureSupplierLifecycleColumns(int companyId, int branchId) {
-        String table = TenantSqlIdentifiers.supplierTable(companyId, branchId);
-        jdbcTemplate.execute("ALTER TABLE " + table + " ADD COLUMN IF NOT EXISTS \"supplierStatus\" VARCHAR(32) NOT NULL DEFAULT 'active'");
-        jdbcTemplate.execute("ALTER TABLE " + table + " ADD COLUMN IF NOT EXISTS \"archivedAt\" TIMESTAMP NULL");
-        jdbcTemplate.execute("ALTER TABLE " + table + " ADD COLUMN IF NOT EXISTS \"archivedBy\" INTEGER NULL");
-        jdbcTemplate.execute("ALTER TABLE " + table + " ADD COLUMN IF NOT EXISTS \"archiveReason\" VARCHAR(500) NULL");
-        jdbcTemplate.execute("ALTER TABLE " + table + " ADD COLUMN IF NOT EXISTS \"normalizedSupplierName\" VARCHAR(255)");
-        jdbcTemplate.execute("ALTER TABLE " + table + " ADD COLUMN IF NOT EXISTS \"normalizedSupplierPhone1\" VARCHAR(64)");
-        backfillSupplierNormalizedKeys(table);
-        ensureSupplierNormalizedIndexes(table, companyId, branchId);
-    }
-
-    private void backfillSupplierNormalizedKeys(String table) {
-        jdbcTemplate.update(
-                "UPDATE " + table + " SET " +
-                        "\"normalizedSupplierName\" = LOWER(REGEXP_REPLACE(TRIM(COALESCE(\"SupplierName\", '')), '\\s+', ' ', 'g')), " +
-                        "\"normalizedSupplierPhone1\" = REGEXP_REPLACE(COALESCE(\"supplierPhone1\", ''), '[^0-9+]', '', 'g') " +
-                        "WHERE \"normalizedSupplierName\" IS NULL OR \"normalizedSupplierPhone1\" IS NULL"
-        );
-    }
-
-    private void ensureSupplierNormalizedIndexes(String table, int companyId, int branchId) {
-        String nameLookupIndex = "idx_supplier_" + companyId + "_" + branchId + "_normalized_name_lookup";
-        String phoneLookupIndex = "idx_supplier_" + companyId + "_" + branchId + "_normalized_phone1_lookup";
-        String nameUniqueIndex = "ux_supplier_" + companyId + "_" + branchId + "_normalized_name";
-        String phoneUniqueIndex = "ux_supplier_" + companyId + "_" + branchId + "_normalized_phone1";
-        if (hasDuplicateNormalizedValues(table, "\"normalizedSupplierName\"")) {
-            jdbcTemplate.execute("CREATE INDEX IF NOT EXISTS " + nameLookupIndex + " ON " + table + " (\"normalizedSupplierName\")");
-            log.warn("Supplier table {} has duplicate normalized names; created non-unique index until cleanup is complete", table);
-        } else {
-            jdbcTemplate.execute("CREATE UNIQUE INDEX IF NOT EXISTS " + nameUniqueIndex + " ON " + table + " (\"normalizedSupplierName\") WHERE \"normalizedSupplierName\" <> ''");
-        }
-
-        if (hasDuplicateNormalizedValues(table, "\"normalizedSupplierPhone1\"")) {
-            jdbcTemplate.execute("CREATE INDEX IF NOT EXISTS " + phoneLookupIndex + " ON " + table + " (\"normalizedSupplierPhone1\")");
-            log.warn("Supplier table {} has duplicate normalized primary phones; created non-unique index until cleanup is complete", table);
-        } else {
-            jdbcTemplate.execute("CREATE UNIQUE INDEX IF NOT EXISTS " + phoneUniqueIndex + " ON " + table + " (\"normalizedSupplierPhone1\") WHERE \"normalizedSupplierPhone1\" <> ''");
-        }
-    }
-
-    private boolean hasDuplicateNormalizedValues(String table, String columnName) {
-        String sql = "SELECT COUNT(*) FROM (" +
-                "SELECT " + columnName + " FROM " + table + " " +
-                "WHERE COALESCE(" + columnName + ", '') <> '' " +
-                "GROUP BY " + columnName + " HAVING COUNT(*) > 1 LIMIT 1" +
-                ") duplicates";
-        Long count = jdbcTemplate.queryForObject(sql, Long.class);
-        return count != null && count > 0;
     }
 
     private long countInventoryItems(int companyId, int supplierId) {
@@ -562,7 +598,6 @@ public class DbSupplier {
     }
 
     private Supplier getSupplierById(int supplierId, int branchId, int companyId) {
-        ensureSupplierLifecycleColumns(companyId, branchId);
         String sql = "SELECT \"supplierId\", \"SupplierName\", \"supplierPhone1\", \"supplierPhone2\", " +
                 "\"SupplierLocation\", \"suplierMajor\", \"supplierTotalSales\", \"supplierRemainig\", " +
                 "\"supplierStatus\", \"archivedAt\"::text AS \"archivedAt\", \"archivedBy\", \"archiveReason\" " +

@@ -79,12 +79,45 @@ public class PosSalePostingService {
         return postSale(companyId, order, null, null);
     }
 
+    /**
+     * Rejects a sale whose client-asserted shift is not the one currently open.
+     *
+     * A POS sale taken offline can be replayed minutes or hours later, and the server binds
+     * it to whatever shift is open at that moment. Where the two disagree the sale lands in
+     * the wrong shift, silently inflating one reconciliation and starving another — a
+     * discrepancy that surfaces as an unexplained cash variance long after anyone can say
+     * why. Rejecting is the useful failure: the sale stays queued on the device, visible and
+     * retryable, instead of being quietly misfiled.
+     *
+     * Runs before `addOrder` so a mismatch writes nothing at all. `expectedShiftId` is only
+     * ever compared, never persisted as the binding — the open shift remains the authority,
+     * so a client cannot backdate a sale into a closed shift by asserting its id.
+     */
+    private void assertExpectedShift(int companyId, Order order) {
+        Integer expected = order.getExpectedShiftId();
+        if (expected == null) {
+            return;
+        }
+        com.example.valueinsoftbackend.Model.Shift.Shift activeShift =
+                dbPosShiftPeriod.getActiveShift(companyId, order.getBranchId());
+        if (activeShift == null) {
+            throw new ApiException(HttpStatus.CONFLICT, "POS_SHIFT_CLOSED",
+                    "The shift this sale belongs to is no longer open");
+        }
+        if (!expected.equals(activeShift.getShiftId())) {
+            throw new ApiException(HttpStatus.CONFLICT, "POS_SHIFT_MISMATCH",
+                    "This sale belongs to shift " + expected
+                            + ", but shift " + activeShift.getShiftId() + " is currently open");
+        }
+    }
+
     public com.example.valueinsoftbackend.Model.Response.CreateOrderResult postSale(
             int companyId,
             Order order,
             BiConsumer<com.example.valueinsoftbackend.Model.Response.CreateOrderResult, Optional<FinancePostingRequestItem>> onSuccess,
             BiConsumer<com.example.valueinsoftbackend.Model.Response.CreateOrderResult, RuntimeException> onFailure) {
         TenantSqlIdentifiers.requirePositive(companyId, "companyId");
+        assertExpectedShift(companyId, order);
         com.example.valueinsoftbackend.Model.Response.CreateOrderResult result = dbPosOrder.addOrder(order, companyId);
         if (result.idempotencyHit()) {
             log.info("Idempotency hit detected in PosSalePostingService, skipping downstream posting for order {} receipt {}", result.orderId(), result.receiptNumber());

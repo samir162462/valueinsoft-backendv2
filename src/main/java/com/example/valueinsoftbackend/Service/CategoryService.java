@@ -269,6 +269,9 @@ public class CategoryService {
 
         try {
             JsonNode rootNode = objectMapper.readTree(rawPayload);
+            if (rootNode != null && rootNode.path("schemaVersion").asInt(0) >= 2) {
+                return rawPayload;
+            }
             ArrayList<CustomPair> existingPairs = parseCategoryPairs(rawPayload);
             java.util.Set<String> existingNames = new java.util.HashSet<>();
             for (CustomPair pair : existingPairs) {

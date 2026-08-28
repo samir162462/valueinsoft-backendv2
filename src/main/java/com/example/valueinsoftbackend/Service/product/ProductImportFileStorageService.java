@@ -9,7 +9,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.LocalDate;
 import java.util.Locale;
 
@@ -32,19 +33,26 @@ public class ProductImportFileStorageService {
         String contentType = file.getContentType() == null || file.getContentType().isBlank()
                 ? "text/csv"
                 : file.getContentType();
-        try {
-            storageService.uploadFile(key, file.getBytes(), contentType);
+        try (var input = file.getInputStream()) {
+            storageService.uploadFile(key, input, file.getSize(), contentType);
             importRepository.updateOriginalFileStorage(companyId, batchId, key, file.getSize(), contentType);
         } catch (IOException ex) {
             throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "IMPORT_FILE_STORAGE_FAILED", "Unable to save uploaded CSV file");
         }
     }
 
-    public void storeErrorReportCsv(int companyId, int branchId, long batchId, String csvContent) {
+    public void storeErrorReportCsv(int companyId, int branchId, long batchId, Path csvFile) {
         String key = baseKey(companyId, branchId, batchId) + "/reports/products_import_errors.csv";
-        byte[] content = csvContent.getBytes(StandardCharsets.UTF_8);
-        storageService.uploadFile(key, content, "text/csv; charset=UTF-8");
-        importRepository.updateErrorReportStorage(companyId, batchId, key, content.length);
+        try {
+            long contentLength = Files.size(csvFile);
+            try (var input = Files.newInputStream(csvFile)) {
+                storageService.uploadFile(key, input, contentLength, "text/csv; charset=UTF-8");
+            }
+            importRepository.updateErrorReportStorage(companyId, batchId, key, contentLength);
+        } catch (IOException failure) {
+            throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "IMPORT_ERROR_REPORT_STORAGE_FAILED",
+                    "Unable to save import error report");
+        }
     }
 
     public ProductImportFileDownloadResponse downloadUrl(int companyId, int branchId, long batchId, String fileType) {

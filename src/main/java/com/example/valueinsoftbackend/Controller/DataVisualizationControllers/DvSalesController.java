@@ -12,6 +12,8 @@ import com.example.valueinsoftbackend.Model.Request.SalesOfYearRequest;
 import com.example.valueinsoftbackend.Model.Request.SalesProductsByPeriodRequest;
 import com.example.valueinsoftbackend.Service.security.AuthorizationService;
 import com.example.valueinsoftbackend.Service.SalesAnalyticsService;
+import com.example.valueinsoftbackend.Service.operations.HeavyOperationAdmissionController;
+import com.example.valueinsoftbackend.Service.operations.HeavyOperationAdmissionController.Operation;
 import com.example.valueinsoftbackend.Model.Sales.SalesProduct;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
@@ -33,11 +35,14 @@ public class DvSalesController {
 
     private final SalesAnalyticsService salesAnalyticsService;
     private final AuthorizationService authorizationService;
+    private final HeavyOperationAdmissionController heavyOperations;
 
     public DvSalesController(SalesAnalyticsService salesAnalyticsService,
-                             AuthorizationService authorizationService) {
+                             AuthorizationService authorizationService,
+                             HeavyOperationAdmissionController heavyOperations) {
         this.salesAnalyticsService = salesAnalyticsService;
         this.authorizationService = authorizationService;
+        this.heavyOperations = heavyOperations;
     }
 
     @RequestMapping(value = "/salesOfMonth", method = RequestMethod.POST)
@@ -87,7 +92,8 @@ public class DvSalesController {
         );
 
         String fileName = buildSalesProductsFileName(body, "pdf");
-        StreamingResponseBody bodyStream = outputStream -> salesAnalyticsService.writeSalesProductsPdf(body, outputStream);
+        StreamingResponseBody bodyStream = heavyOperations.stream(body.getCompanyId(), Operation.PDF,
+                outputStream -> salesAnalyticsService.writeSalesProductsPdf(body, outputStream));
 
         return ResponseEntity.ok()
                 .contentType(MediaType.APPLICATION_PDF)

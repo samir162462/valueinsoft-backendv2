@@ -1,0 +1,7 @@
+# HELP jvm_memory_used_bytes The amount of used memory
+# TYPE jvm_memory_used_bytes gauge
+jvm_memory_used_bytes{area="heap",id="G1 Eden Space"} 200
+hikaricp_connections_active{pool="ValueInSoftHikariPool"} 3
+vls_memory_baseline_http_active 4
+vls_memory_baseline_http_response_bytes_count{operation="export"} 3
+vls_memory_baseline_http_response_bytes_sum{operation="export"} 4096

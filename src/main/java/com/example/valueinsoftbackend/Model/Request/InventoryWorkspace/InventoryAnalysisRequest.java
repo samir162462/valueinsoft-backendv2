@@ -5,6 +5,8 @@ import com.example.valueinsoftbackend.Model.InventoryWorkspace.InventoryDateRang
 import com.example.valueinsoftbackend.Model.InventoryWorkspace.InventorySort;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
@@ -32,7 +34,11 @@ public class InventoryAnalysisRequest {
     @Valid
     private InventoryAnalysisFilters filters = new InventoryAnalysisFilters();
 
+    @Min(1)
     private Integer page = 1;
+
+    @Min(1)
+    @Max(200)
     private Integer pageSize = 50;
 
     @Valid

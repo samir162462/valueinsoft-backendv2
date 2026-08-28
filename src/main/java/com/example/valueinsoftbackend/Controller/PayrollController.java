@@ -6,6 +6,8 @@ import com.example.valueinsoftbackend.Model.Payroll.*;
 import com.example.valueinsoftbackend.Service.*;
 import com.example.valueinsoftbackend.Service.payroll.*;
 import com.example.valueinsoftbackend.Service.security.AuthorizationService;
+import com.example.valueinsoftbackend.Service.operations.HeavyOperationAdmissionController;
+import com.example.valueinsoftbackend.Service.operations.HeavyOperationAdmissionController.Operation;
 import com.openhtmltopdf.pdfboxout.PdfRendererBuilder;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -37,6 +39,7 @@ public class PayrollController {
     private final PayrollPostingService postingService;
     private final PayrollPaymentService paymentService;
     private final PayrollAutomationService automationService;
+    private final HeavyOperationAdmissionController heavyOperations;
 
     public PayrollController(AuthorizationService authorizationService,
                              DbPayroll dbPayroll,
@@ -48,7 +51,8 @@ public class PayrollController {
                              PayrollRunService runService,
                              PayrollPostingService postingService,
                              PayrollPaymentService paymentService,
-                             PayrollAutomationService automationService) {
+                             PayrollAutomationService automationService,
+                             HeavyOperationAdmissionController heavyOperations) {
         this.authorizationService = authorizationService;
         this.dbPayroll = dbPayroll;
         this.dbHR = dbHR;
@@ -60,6 +64,7 @@ public class PayrollController {
         this.postingService = postingService;
         this.paymentService = paymentService;
         this.automationService = automationService;
+        this.heavyOperations = heavyOperations;
     }
 
     @GetMapping("/{companyId}/settings")
@@ -328,32 +333,35 @@ public class PayrollController {
                                           @PathVariable long id,
                                           @PathVariable int employeeId) {
         authorize(principal, companyId, null, "payroll.run.read");
-        PayrollRun run = runService.get(companyId, id);
-        PayrollRunLine line = runService.listLines(companyId, id).stream()
-                .filter(item -> item.getEmployeeId() == employeeId)
-                .findFirst()
-                .orElseThrow(() -> new com.example.valueinsoftbackend.ExceptionPack.ApiException(
-                        org.springframework.http.HttpStatus.NOT_FOUND,
-                        "PAYROLL_PAYSLIP_NOT_FOUND",
-                        "Payslip line was not found"));
-        // openhtmltopdf parses this as XML: must be well-formed XHTML (uppercase DOCTYPE, all tags closed).
-        String html = "<!DOCTYPE html><html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>Payslip</title><style>" +
-                "body{font-family:Arial,sans-serif;margin:32px;color:#17202a}table{border-collapse:collapse;width:100%;margin-top:18px}td,th{border:1px solid #d9e2ec;padding:10px;text-align:left}h1{margin-bottom:4px}.muted{color:#64748b}" +
-                "</style></head><body><h1>Payslip</h1><div class='muted'>" + escape(run.getRunLabel()) + " · " + run.getPeriodStart() + " to " + run.getPeriodEnd() + "</div>" +
-                "<table><tbody>" +
-                row("Employee ID", String.valueOf(line.getEmployeeId())) +
-                row("Base salary", String.valueOf(line.getBaseSalary())) +
-                row("Allowances", String.valueOf(line.getTotalAllowances())) +
-                row("Deductions", String.valueOf(line.getTotalDeductions())) +
-                row("Gross salary", String.valueOf(line.getGrossSalary())) +
-                row("Net salary", String.valueOf(line.getNetSalary())) +
-                row("Paid amount", String.valueOf(line.getPaidAmount())) +
-                row("Remaining amount", String.valueOf(line.getRemainingAmount())) +
-                "</tbody></table></body></html>";
+        byte[] pdf = heavyOperations.execute(companyId, Operation.PDF, () -> {
+            PayrollRun run = runService.get(companyId, id);
+            PayrollRunLine line = runService.listLines(companyId, id).stream()
+                    .filter(item -> item.getEmployeeId() == employeeId)
+                    .findFirst()
+                    .orElseThrow(() -> new com.example.valueinsoftbackend.ExceptionPack.ApiException(
+                            org.springframework.http.HttpStatus.NOT_FOUND,
+                            "PAYROLL_PAYSLIP_NOT_FOUND",
+                            "Payslip line was not found"));
+            // openhtmltopdf parses this as XML: must be well-formed XHTML (uppercase DOCTYPE, all tags closed).
+            String html = "<!DOCTYPE html><html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>Payslip</title><style>" +
+                    "body{font-family:Arial,sans-serif;margin:32px;color:#17202a}table{border-collapse:collapse;width:100%;margin-top:18px}td,th{border:1px solid #d9e2ec;padding:10px;text-align:left}h1{margin-bottom:4px}.muted{color:#64748b}" +
+                    "</style></head><body><h1>Payslip</h1><div class='muted'>" + escape(run.getRunLabel()) + " · " + run.getPeriodStart() + " to " + run.getPeriodEnd() + "</div>" +
+                    "<table><tbody>" +
+                    row("Employee ID", String.valueOf(line.getEmployeeId())) +
+                    row("Base salary", String.valueOf(line.getBaseSalary())) +
+                    row("Allowances", String.valueOf(line.getTotalAllowances())) +
+                    row("Deductions", String.valueOf(line.getTotalDeductions())) +
+                    row("Gross salary", String.valueOf(line.getGrossSalary())) +
+                    row("Net salary", String.valueOf(line.getNetSalary())) +
+                    row("Paid amount", String.valueOf(line.getPaidAmount())) +
+                    row("Remaining amount", String.valueOf(line.getRemainingAmount())) +
+                    "</tbody></table></body></html>";
+            return renderPdf(html);
+        });
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=payslip-" + id + "-" + employeeId + ".pdf")
                 .contentType(MediaType.APPLICATION_PDF)
-                .body(renderPdf(html));
+                .body(pdf);
     }
 
     private void authorize(Principal principal, int companyId, Integer branchId, String capability) {

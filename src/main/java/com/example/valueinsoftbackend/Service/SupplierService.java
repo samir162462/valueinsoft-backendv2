@@ -15,6 +15,8 @@ import com.example.valueinsoftbackend.Model.Request.SupplierUpdateRequest;
 import com.example.valueinsoftbackend.Model.Response.SupplierAgingResponse;
 import com.example.valueinsoftbackend.Model.Response.SupplierAuditResponse;
 import com.example.valueinsoftbackend.Model.Response.SupplierReferenceResponse;
+import com.example.valueinsoftbackend.Model.Response.SupplierReturnsPageResponse;
+import com.example.valueinsoftbackend.Model.Response.SupplierSalesPageResponse;
 import com.example.valueinsoftbackend.Model.Response.SupplierStatementResponse;
 import com.example.valueinsoftbackend.Model.Supplier;
 import com.example.valueinsoftbackend.Model.SupplierBProduct;
@@ -27,6 +29,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.sql.Timestamp;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -38,6 +41,8 @@ import java.util.Map;
 @Slf4j
 public class SupplierService {
 
+    private static final int DEFAULT_HISTORY_PAGE_SIZE = 50;
+    private static final int MAX_HISTORY_PAGE_SIZE = 200;
     private final DbSupplier dbSupplier;
     private final DbBranchSettings dbBranchSettings;
     private final FinanceOperationalPostingService financeOperationalPostingService;
@@ -346,17 +351,85 @@ public class SupplierService {
     }
 
     public List<InventoryTransaction> getSupplierSales(int companyId, int branchId, int supplierId) {
-        TenantSqlIdentifiers.requirePositive(companyId, "companyId");
-        TenantSqlIdentifiers.requirePositive(branchId, "branchId");
-        TenantSqlIdentifiers.requirePositive(supplierId, "supplierId");
-        return dbSupplier.getSupplierSales(branchId, supplierId, companyId);
+        return getSupplierSalesPage(
+                companyId, branchId, supplierId, null, null, MAX_HISTORY_PAGE_SIZE).items();
+    }
+
+    public SupplierSalesPageResponse getSupplierSalesPage(int companyId,
+                                                          int branchId,
+                                                          int supplierId,
+                                                          Instant beforeTime,
+                                                          Integer beforeId,
+                                                          Integer size) {
+        validateSupplierHistoryScope(companyId, branchId, supplierId);
+        Timestamp cursorTime = validateHistoryCursor(beforeTime, beforeId);
+        int pageSize = normalizeHistoryPageSize(size);
+        List<InventoryTransaction> rows = dbSupplier.findSupplierSalesPage(
+                branchId, supplierId, companyId, cursorTime, beforeId, pageSize + 1);
+        boolean hasMore = rows.size() > pageSize;
+        List<InventoryTransaction> items = List.copyOf(
+                hasMore ? rows.subList(0, pageSize) : rows);
+        InventoryTransaction last = items.isEmpty() ? null : items.get(items.size() - 1);
+        return new SupplierSalesPageResponse(
+                items,
+                hasMore ? last.getTime().toInstant() : null,
+                hasMore ? last.getTransId() : null,
+                hasMore,
+                pageSize);
     }
 
     public List<SupplierBProduct> getSupplierBoughtProducts(int companyId, int branchId, int supplierId) {
+        return getSupplierReturnsPage(
+                companyId, branchId, supplierId, null, null, MAX_HISTORY_PAGE_SIZE).items();
+    }
+
+    public SupplierReturnsPageResponse getSupplierReturnsPage(int companyId,
+                                                              int branchId,
+                                                              int supplierId,
+                                                              Instant beforeTime,
+                                                              Integer beforeId,
+                                                              Integer size) {
+        validateSupplierHistoryScope(companyId, branchId, supplierId);
+        Timestamp cursorTime = validateHistoryCursor(beforeTime, beforeId);
+        int pageSize = normalizeHistoryPageSize(size);
+        List<SupplierBProduct> rows = dbSupplier.findSupplierReturnsPage(
+                branchId, supplierId, companyId, cursorTime, beforeId, pageSize + 1);
+        boolean hasMore = rows.size() > pageSize;
+        List<SupplierBProduct> items = List.copyOf(
+                hasMore ? rows.subList(0, pageSize) : rows);
+        SupplierBProduct last = items.isEmpty() ? null : items.get(items.size() - 1);
+        return new SupplierReturnsPageResponse(
+                items,
+                hasMore ? last.getTime().toInstant() : null,
+                hasMore ? last.getsBPId() : null,
+                hasMore,
+                pageSize);
+    }
+
+    private void validateSupplierHistoryScope(int companyId, int branchId, int supplierId) {
         TenantSqlIdentifiers.requirePositive(companyId, "companyId");
         TenantSqlIdentifiers.requirePositive(branchId, "branchId");
         TenantSqlIdentifiers.requirePositive(supplierId, "supplierId");
-        return dbSupplier.getSupplierBProduct(branchId, supplierId, companyId);
+    }
+
+    private Timestamp validateHistoryCursor(Instant beforeTime, Integer beforeId) {
+        if ((beforeTime == null) != (beforeId == null)) {
+            throw new ApiException(
+                    HttpStatus.BAD_REQUEST,
+                    "INVALID_SUPPLIER_HISTORY_CURSOR",
+                    "beforeTime and beforeId must be supplied together");
+        }
+        if (beforeId != null) {
+            TenantSqlIdentifiers.requirePositive(beforeId, "beforeId");
+        }
+        return beforeTime == null ? null : Timestamp.from(beforeTime);
+    }
+
+    private int normalizeHistoryPageSize(Integer size) {
+        if (size == null) {
+            return DEFAULT_HISTORY_PAGE_SIZE;
+        }
+        return Math.max(1, Math.min(size, MAX_HISTORY_PAGE_SIZE));
     }
 
     @Transactional

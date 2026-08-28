@@ -68,6 +68,9 @@ public class FinanceDefaultAccountsService {
         // 3. Seed branch-scoped mappings
         int mappingsCreated = seedBranchMappings(companyId, branchId, accountsByCode);
 
+        // 4. New branches need a postable current-year calendar to use finance-backed operations.
+        dbFinanceSetup.ensureStandardPostingFiscalPeriodForDate(companyId, LocalDate.now(), null);
+
         log.info("Finance default provisioning complete – companyId={} branchId={} mappingsCreated={}",
                 companyId, branchId, mappingsCreated);
     }

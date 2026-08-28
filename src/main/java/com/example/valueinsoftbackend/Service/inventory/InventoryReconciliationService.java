@@ -12,16 +12,19 @@ import java.util.List;
 public class InventoryReconciliationService {
 
     private final DbInventoryReconciliationReadModels readModels;
+    private final InventoryObservabilityMetrics metrics;
 
-    public InventoryReconciliationService(DbInventoryReconciliationReadModels readModels) {
+    public InventoryReconciliationService(DbInventoryReconciliationReadModels readModels,
+                                          InventoryObservabilityMetrics metrics) {
         this.readModels = readModels;
+        this.metrics = metrics;
     }
 
     @Transactional(readOnly = true)
     public InventoryReconciliationSnapshot snapshot(int companyId, int branchId, int limit) {
         List<String> missingObjects = readModels.missingObjects(companyId);
         if (!missingObjects.isEmpty()) {
-            return new InventoryReconciliationSnapshot(
+            InventoryReconciliationSnapshot snapshot = new InventoryReconciliationSnapshot(
                     companyId,
                     branchId,
                     Instant.now(),
@@ -31,13 +34,15 @@ public class InventoryReconciliationService {
                     List.of(),
                     false
             );
+            metrics.recordReconciliation(snapshot);
+            return snapshot;
         }
 
         InventoryReconciliationSnapshot.Summary summary = readModels.summary(companyId, branchId);
         List<InventoryReconciliationSnapshot.Row> discrepancies = summary.hasDrift()
                 ? readModels.discrepancies(companyId, branchId, limit)
                 : List.of();
-        return new InventoryReconciliationSnapshot(
+        InventoryReconciliationSnapshot snapshot = new InventoryReconciliationSnapshot(
                 companyId,
                 branchId,
                 Instant.now(),
@@ -47,5 +52,7 @@ public class InventoryReconciliationService {
                 discrepancies,
                 summary.discrepancyRows() > discrepancies.size()
         );
+        metrics.recordReconciliation(snapshot);
+        return snapshot;
     }
 }

@@ -21,15 +21,12 @@ import java.sql.Types;
 import java.time.LocalDateTime;
 import java.util.Comparator;
 import java.util.List;
-import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 
 @Repository
 public class LoyaltyRepository {
 
     private final NamedParameterJdbcTemplate jdbcTemplate;
-    private final Set<Integer> readyTenants = ConcurrentHashMap.newKeySet();
     private final boolean isH2;
 
     public LoyaltyRepository(NamedParameterJdbcTemplate jdbcTemplate) {
@@ -856,23 +853,20 @@ public class LoyaltyRepository {
     }
 
     private void ensureTables(int companyId) {
-        if (readyTenants.contains(companyId)) {
+        // PostgreSQL tenant objects are provisioned exclusively by Flyway
+        // (V193 for existing tenants and V215 for newly created tenants).
+        // Retain the legacy idempotent DDL only for isolated H2 repository tests.
+        if (!isH2) {
             return;
         }
-        synchronized (readyTenants) {
-            if (readyTenants.contains(companyId)) {
-                return;
-            }
-            String schema = TenantSqlIdentifiers.companySchema(companyId);
-            jdbcTemplate.getJdbcOperations().execute(createConfigSql(schema));
-            jdbcTemplate.getJdbcOperations().execute(createAccountSql(schema));
-            jdbcTemplate.getJdbcOperations().execute(createLedgerSql(schema));
-            jdbcTemplate.getJdbcOperations().execute(createRewardSql(schema));
-            jdbcTemplate.getJdbcOperations().execute(createRedemptionSql(schema));
-            insertDefaultConfig(companyId);
-            insertDefaultReward(companyId);
-            readyTenants.add(companyId);
-        }
+        String schema = TenantSqlIdentifiers.companySchema(companyId);
+        jdbcTemplate.getJdbcOperations().execute(createConfigSql(schema));
+        jdbcTemplate.getJdbcOperations().execute(createAccountSql(schema));
+        jdbcTemplate.getJdbcOperations().execute(createLedgerSql(schema));
+        jdbcTemplate.getJdbcOperations().execute(createRewardSql(schema));
+        jdbcTemplate.getJdbcOperations().execute(createRedemptionSql(schema));
+        insertDefaultConfig(companyId);
+        insertDefaultReward(companyId);
     }
 
     private String createConfigSql(String schema) {

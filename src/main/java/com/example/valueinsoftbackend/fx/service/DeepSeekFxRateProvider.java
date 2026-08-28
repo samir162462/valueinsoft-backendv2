@@ -10,6 +10,7 @@ import com.example.valueinsoftbackend.fx.model.FxRatePayload;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
@@ -23,6 +24,7 @@ import java.util.Locale;
 import java.util.Set;
 
 @Service
+@ConditionalOnProperty(prefix = "vls.ai", name = "enabled", havingValue = "true", matchIfMissing = true)
 @Slf4j
 public class DeepSeekFxRateProvider {
 

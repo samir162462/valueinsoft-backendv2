@@ -172,6 +172,16 @@ public class DbConfigurationAdmin {
         );
     }
 
+    public void updateTenantStatus(int tenantId, String status, String configVersion) {
+        TenantSqlIdentifiers.requirePositive(tenantId, "tenantId");
+        jdbcTemplate.update(
+                "UPDATE public.tenants SET status = ?, config_version = ?, updated_at = NOW() WHERE tenant_id = ?",
+                status,
+                configVersion,
+                tenantId
+        );
+    }
+
     public void upsertOnboardingState(int tenantId,
                                       String status,
                                       String currentStep,

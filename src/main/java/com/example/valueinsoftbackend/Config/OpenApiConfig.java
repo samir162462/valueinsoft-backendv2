@@ -7,6 +7,7 @@ import io.swagger.v3.oas.models.security.SecurityRequirement;
 import io.swagger.v3.oas.models.security.SecurityScheme;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springdoc.core.models.GroupedOpenApi;
 
 @Configuration
 public class OpenApiConfig {
@@ -25,5 +26,14 @@ public class OpenApiConfig {
                                 .type(SecurityScheme.Type.HTTP)
                                 .scheme("bearer")
                                 .bearerFormat("JWT")));
+    }
+
+    @Bean
+    public GroupedOpenApi inventoryV2OpenApi() {
+        return GroupedOpenApi.builder()
+                .group("inventory-v2")
+                .displayName("Inventory API v2")
+                .pathsToMatch("/api/v2/inventory/**")
+                .build();
     }
 }

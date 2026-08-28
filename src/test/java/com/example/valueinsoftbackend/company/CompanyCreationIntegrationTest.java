@@ -51,6 +51,7 @@ class CompanyCreationIntegrationTest extends AbstractIntegrationTest {
         when(dbCompany.createCompany(eq("ValueINSoft"), eq("pro"), eq(2500), eq(501), eq("logo.png"), eq("EGP")))
                 .thenReturn(1074);
         when(dbCompany.createCompanySchema(eq(1074))).thenReturn(true);
+        when(dbCompany.finalizeCompanyProvisioning(eq(1074))).thenReturn(true);
         when(businessPackageCatalogService.resolveBusinessPackageId(eq("retail"))).thenReturn("retail");
         when(branchService.createBranch(eq(1074), eq("Main Branch"), eq("Egypt"))).thenReturn(1095);
         when(dbCompany.getCompanyById(eq(1074))).thenReturn(company);
@@ -78,6 +79,7 @@ class CompanyCreationIntegrationTest extends AbstractIntegrationTest {
         verify(dbUsers).updateRole("public", 501, "Owner");
         verify(businessPackageCatalogService).bootstrapTenantForNewCompany(1074, "pro", "retail", "pro", 501);
         verify(dbUsers).updateUserBranch("owner_user", 1095);
+        verify(dbCompany).finalizeCompanyProvisioning(1074);
     }
 
     @Test
@@ -88,6 +90,7 @@ class CompanyCreationIntegrationTest extends AbstractIntegrationTest {
         when(dbCompany.createCompany(eq("Legacy Company"), eq("basic"), eq(0), eq(502), eq(null), eq("USD")))
                 .thenReturn(2074);
         when(dbCompany.createCompanySchema(eq(2074))).thenReturn(true);
+        when(dbCompany.finalizeCompanyProvisioning(eq(2074))).thenReturn(true);
         when(businessPackageCatalogService.mapLegacyBranchMajorToBusinessPackage(eq("mobile"))).thenReturn("mobile-retail");
         when(dbCompany.getCompanyById(eq(2074))).thenReturn(company(2074, "Legacy Company"));
 
@@ -102,6 +105,7 @@ class CompanyCreationIntegrationTest extends AbstractIntegrationTest {
         verify(businessPackageCatalogService).bootstrapTenantForNewCompany(2074, "basic", "mobile-retail", "basic", 502);
         verify(branchService, never()).createBranch(anyInt(), anyString(), anyString());
         verify(dbUsers, never()).updateUserBranch(anyString(), anyInt());
+        verify(dbCompany).finalizeCompanyProvisioning(2074);
     }
 
     @Test

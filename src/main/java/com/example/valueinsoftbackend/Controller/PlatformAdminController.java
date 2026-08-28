@@ -81,6 +81,8 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Positive;
 import java.security.Principal;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -289,9 +291,9 @@ public class PlatformAdminController {
 
     @GetMapping("/companies/{tenantId}/clients")
     public ArrayList<Client> getCompanyClients(Principal principal,
-                                               @PathVariable int tenantId,
-                                               @RequestParam(value = "branchId", required = false) Integer branchId,
-                                               @RequestParam(value = "max", required = false) Integer max) {
+                                               @PathVariable @Positive int tenantId,
+                                               @RequestParam(value = "branchId", required = false) @Positive Integer branchId,
+                                               @RequestParam(value = "max", required = false) @Positive @Max(1000) Integer max) {
         return platformAdminCompanyService.getCompanyClientsForAuthenticatedUser(
                 principal.getName(),
                 tenantId,
@@ -302,9 +304,9 @@ public class PlatformAdminController {
 
     @GetMapping("/companies/{tenantId}/products")
     public ArrayList<Product> getCompanyProducts(Principal principal,
-                                                 @PathVariable int tenantId,
-                                                 @RequestParam(value = "branchId", required = false) Integer branchId,
-                                                 @RequestParam(value = "max", required = false) Integer max) {
+                                                 @PathVariable @Positive int tenantId,
+                                                 @RequestParam(value = "branchId", required = false) @Positive Integer branchId,
+                                                 @RequestParam(value = "max", required = false) @Positive @Max(1000) Integer max) {
         return platformAdminCompanyService.getCompanyProductsForAuthenticatedUser(
                 principal.getName(),
                 tenantId,

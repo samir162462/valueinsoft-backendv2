@@ -77,7 +77,22 @@ public record CreateOrderRequest(
          * A UUID format is strongly recommended.
          */
         @jakarta.validation.constraints.Size(max = 255, message = "idempotencyKey length cannot exceed 255")
-        String idempotencyKey
+        String idempotencyKey,
+
+        /**
+         * The shift the client believes this sale belongs to.
+         *
+         * Sent by the POS when replaying a sale that was taken offline, where the gap
+         * between ringing up and posting can span a shift change. The server does NOT bind
+         * the order to this value — it binds to whichever shift is actually open, as it
+         * always has. This is purely an assertion to check: if it disagrees with the open
+         * shift, the sale is rejected rather than silently attributed to the wrong shift and
+         * quietly corrupting the other shift's reconciliation.
+         *
+         * Null for an ordinary online sale, where no gap exists.
+         */
+        @Positive(message = "expectedShiftId must be positive when provided")
+        Integer expectedShiftId
 ) {
     public CreateOrderRequest {
         if (orderDetails == null) {

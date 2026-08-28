@@ -60,6 +60,17 @@ public class ProductService {
         return productRepository.getProductsAllRange(branchId, companyId, productFilter);
     }
 
+    public List<Product> getProductsAllRange(String branchId,
+                                             int companyId,
+                                             ProductFilter productFilter,
+                                             int maxRows,
+                                             String businessLineKey,
+                                             String templateKey) {
+        legacyInventoryBackfillService.backfillBranchProducts(companyId, Integer.parseInt(branchId));
+        return productRepository.getProductsAllRange(
+                branchId, companyId, productFilter, maxRows, businessLineKey, templateKey);
+    }
+
     public Product getProductById(int productId, int branchId, int companyId) {
         legacyInventoryBackfillService.backfillBranchProducts(companyId, branchId);
         Product product = productRepository.getProductById(productId, branchId, companyId);
@@ -81,6 +92,20 @@ public class ProductService {
     public List<ProductUtilNames> getProductNames(String text, int branchId, int companyId) {
         legacyInventoryBackfillService.backfillBranchProducts(companyId, branchId);
         return productRepository.getProductNames(text, branchId, companyId);
+    }
+
+    @Transactional
+    public Product savePosQuickItem(String name, int price, int branchId, int companyId) {
+        long productId = productCommandRepository.upsertPosQuickItem(name, price, branchId, companyId);
+        Product savedProduct = productRepository.getProductById((int) productId, branchId, companyId);
+        if (savedProduct == null) {
+            throw new ApiException(
+                    HttpStatus.INTERNAL_SERVER_ERROR,
+                    "POS_QUICK_ITEM_NOT_FOUND",
+                    "The saved POS quick item could not be loaded"
+            );
+        }
+        return savedProduct;
     }
 
     @Transactional

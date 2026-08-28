@@ -80,7 +80,7 @@ public class InventoryCatalogRepository {
                 "SELECT product.product_id AS \"productId\", COALESCE(product.name_en, product.name_ar, product.product_name) AS \"name\", " +
                         "product.sku, product.item_type AS \"itemType\" FROM " + productTable + " product " +
                         "JOIN " + branchProductTable + " branch_product ON branch_product.product_id=product.product_id " +
-                        "WHERE branch_product.branch_id=:branchId AND product.lifecycle_status <> 'ARCHIVED' " +
+                        "WHERE branch_product.branch_id=:branchId AND product.lifecycle_status = 'ACTIVE' " +
                         "ORDER BY COALESCE(product.name_en, product.name_ar, product.product_name) LIMIT 500", params));
         return result;
     }
@@ -95,19 +95,22 @@ public class InventoryCatalogRepository {
         List<Map<String, Object>> rows = jdbc.queryForList(
                 "SELECT product.product_id AS \"productId\", product.catalog_version AS \"version\", " +
                         "product.item_type AS \"itemType\", product.lifecycle_status AS \"lifecycleStatus\", " +
-                        "product.name_ar AS \"nameAr\", product.name_en AS \"nameEn\", " +
+                        "product.product_name AS \"productName\", product.name_ar AS \"nameAr\", product.name_en AS \"nameEn\", " +
                         "product.description_ar AS \"descriptionAr\", product.description_en AS \"descriptionEn\", " +
-                        "product.sku, product.tracking_type AS \"trackingType\", " +
+                        "product.sku, product.barcode, product.tracking_type AS \"trackingType\", " +
                         "product.business_line_key AS \"businessLineKey\", product.template_key AS \"templateKey\", " +
                         "branch_product.group_key AS \"groupKey\", branch_product.category_key AS \"categoryKey\", " +
                         "branch_product.subcategory_key AS \"subcategoryKey\", branch_product.group_name AS \"groupName\", " +
                         "branch_product.category_name AS \"categoryName\", branch_product.subcategory_name AS \"subcategoryName\", " +
                         "product.brand_id AS \"brandId\", brand.name_ar AS \"brandNameAr\", brand.name_en AS \"brandNameEn\", " +
+                        "COALESCE(branch_product.brand, brand.name_en, brand.name_ar) AS \"brandName\", " +
+                        "branch_product.model AS model, branch_product.manufacturer AS manufacturer, " +
                         "product.variant_parent_product_id AS \"variantParentProductId\", " +
                         "product.variant_attributes AS \"variantAttributes\", product.custom_fields AS \"customFields\", " +
                         "product.composition_type AS \"compositionType\", product.track_inventory AS \"trackInventory\", " +
                         "product.is_sellable AS \"sellable\", product.is_purchasable AS \"purchasable\", " +
-                        "product.base_uom_code AS \"baseUomCode\", product.retail_price AS \"sellPrice\", " +
+                        "product.base_uom_code AS \"baseUomCode\", product.pricing_policy_code AS \"pricingPolicyCode\", " +
+                        "product.retail_price AS \"sellPrice\", " +
                         "product.lowest_price AS \"lowestPrice\", product.buying_price AS \"buyPrice\", " +
                         "product.img_file AS \"imageUrl\", branch_product.is_active AS \"assortmentActive\", " +
                         "branch_product.reorder_level AS \"reorderLevel\", branch_product.default_supplier_id AS \"defaultSupplierId\" " +

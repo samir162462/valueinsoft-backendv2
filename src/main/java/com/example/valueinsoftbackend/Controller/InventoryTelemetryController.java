@@ -15,7 +15,7 @@ import java.security.Principal;
 
 @RestController
 @Validated
-@RequestMapping("/api/inventory/telemetry")
+@RequestMapping({"/api/inventory/telemetry", "/api/v2/inventory/telemetry"})
 public class InventoryTelemetryController {
 
     private final InventoryObservabilityMetrics metrics;

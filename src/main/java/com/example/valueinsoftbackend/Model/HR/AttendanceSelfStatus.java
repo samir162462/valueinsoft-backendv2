@@ -36,4 +36,6 @@ public class AttendanceSelfStatus {
     private int workingMinutes;
     private int breakMinutes;
     private Timestamp calculatedAt;
+    /** Hard ceiling for one session; the server auto-clocks-out once it is reached. */
+    private int maxSessionHours;
 }

@@ -117,23 +117,34 @@ public class ReportSqlCompiler {
             predicates.add("(" + source.basePredicate().replace(SCHEMA_TOKEN, schema) + ")");
         }
 
-        // Non-bypassable scope predicate. Always present, always from `scope`.
+        // Non-bypassable isolation predicate. Always present, always derived
+        // from `scope` rather than from the request.
         //
-        // A NULL branch means different things in different sources. On a
-        // general ledger line it means "company level" — a real row that a
-        // company-wide reader must see, and that a plain IN would silently
-        // drop, quietly understating every total. On a branch-sharded source
-        // it would mean corrupt data. So NULL is admitted only when the
-        // definition says the source has company-level rows AND the caller
-        // holds a company-wide grant. The engine decides; the definition only
-        // describes the data.
-        if (source.branchAllowsNull() && scope.companyWide()) {
-            predicates.add("(" + source.branchColumn() + " IS NULL OR "
-                    + source.branchColumn() + " IN (:__scopeBranchIds))");
+        // Which predicate depends on how the source is isolated:
+        //   company-keyed public tables -> company_id predicate
+        //   per-tenant schema           -> branch predicate
+        // A DB check constraint (V205) refuses a source that declares neither,
+        // so this if/else is exhaustive by construction.
+        if (source.isCompanyScoped()) {
+            predicates.add(source.companyColumn() + " = :__scopeCompanyId");
+            params.addValue("__scopeCompanyId", scope.companyId());
         } else {
-            predicates.add(source.branchColumn() + " IN (:__scopeBranchIds)");
+            // A NULL branch means different things in different sources. On a
+            // general ledger line it means "company level" — a real row that a
+            // company-wide reader must see, and that a plain IN would silently
+            // drop, quietly understating every total. On a branch-sharded
+            // source it would mean corrupt data. So NULL is admitted only when
+            // the definition says the source has company-level rows AND the
+            // caller holds a company-wide grant. The engine decides; the
+            // definition only describes the data.
+            if (source.branchAllowsNull() && scope.companyWide()) {
+                predicates.add("(" + source.branchColumn() + " IS NULL OR "
+                        + source.branchColumn() + " IN (:__scopeBranchIds))");
+            } else {
+                predicates.add(source.branchColumn() + " IN (:__scopeBranchIds)");
+            }
+            params.addValue("__scopeBranchIds", scope.branchIds());
         }
-        params.addValue("__scopeBranchIds", scope.branchIds());
 
         // Mandatory bounded date range: an unbounded scan of a multi-year
         // tenant is how a reporting query takes the POS down with it.

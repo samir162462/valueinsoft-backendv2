@@ -6,12 +6,19 @@ import com.example.valueinsoftbackend.notification.config.NotificationProperties
 import com.example.valueinsoftbackend.util.TenantSqlIdentifiers;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
 
 @Component
+@ConditionalOnProperty(
+        prefix = "vls.schema-compatibility",
+        name = "enabled",
+        havingValue = "true",
+        matchIfMissing = true
+)
 @Slf4j
 public class SchemaCompatibilityInitializer implements ApplicationRunner {
     private static final int PASSWORD_COLUMN_LENGTH = 100;

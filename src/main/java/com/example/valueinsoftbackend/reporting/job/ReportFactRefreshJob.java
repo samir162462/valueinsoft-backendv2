@@ -2,6 +2,7 @@ package com.example.valueinsoftbackend.reporting.job;
 
 import com.example.valueinsoftbackend.DatabaseRequests.DbCompany;
 import com.example.valueinsoftbackend.Model.Company;
+import com.example.valueinsoftbackend.Service.operations.DatabaseQuietHoursPolicy;
 import com.example.valueinsoftbackend.fx.repository.FxSchedulerLockRepository;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -76,6 +77,7 @@ public class ReportFactRefreshJob implements SmartLifecycle {
     private final DbCompany dbCompany;
     private final ReportFactRefreshService refreshService;
     private final FxSchedulerLockRepository lockRepository;
+    private final DatabaseQuietHoursPolicy quietHoursPolicy;
 
     private final long intradayIntervalMs;
     private final long trailingIntervalMs;
@@ -91,6 +93,7 @@ public class ReportFactRefreshJob implements SmartLifecycle {
     public ReportFactRefreshJob(DbCompany dbCompany,
                                 ReportFactRefreshService refreshService,
                                 FxSchedulerLockRepository lockRepository,
+                                DatabaseQuietHoursPolicy quietHoursPolicy,
                                 @Value("${vls.reporting.facts.intraday-interval-ms:900000}") long intradayIntervalMs,
                                 @Value("${vls.reporting.facts.nightly-interval-ms:86400000}") long trailingIntervalMs,
                                 @Value("${vls.reporting.facts.trailing-days:7}") int trailingDays,
@@ -98,6 +101,7 @@ public class ReportFactRefreshJob implements SmartLifecycle {
         this.dbCompany = dbCompany;
         this.refreshService = refreshService;
         this.lockRepository = lockRepository;
+        this.quietHoursPolicy = quietHoursPolicy;
         this.intradayIntervalMs = Math.max(60_000L, intradayIntervalMs);
         this.trailingIntervalMs = Math.max(600_000L, trailingIntervalMs);
         this.trailingDays = Math.max(1, trailingDays);
@@ -181,6 +185,9 @@ public class ReportFactRefreshJob implements SmartLifecycle {
                             LocalDate from,
                             LocalDate to,
                             boolean repairObjects) {
+        if (!quietHoursPolicy.tryAcquireBackgroundExecution(lockName)) {
+            return;
+        }
         if (!lockRepository.tryAcquire(lockName, instanceId, lockTtl)) {
             log.debug("Reporting fact refresh skipped, lock {} held elsewhere", lockName);
             return;

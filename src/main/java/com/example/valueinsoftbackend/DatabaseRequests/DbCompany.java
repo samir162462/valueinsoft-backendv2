@@ -191,6 +191,16 @@ public class DbCompany {
         }
     }
 
+    public boolean finalizeCompanyProvisioning(int companyId) {
+        TenantSqlIdentifiers.requirePositive(companyId, "companyId");
+        Boolean completed = jdbcTemplate.queryForObject(
+                "SELECT public.finalize_new_company_defaults(?)",
+                Boolean.class,
+                companyId
+        );
+        return Boolean.TRUE.equals(completed);
+    }
+
     private List<String> buildCompanySchemaSql(int companyId) {
         TenantSqlIdentifiers.requirePositive(companyId, "companyId");
         String schemaName = TenantSqlIdentifiers.companySchema(companyId);
@@ -221,28 +231,10 @@ public class DbCompany {
                 SQLPosReceiptSequences(schemaName, databaseOwner)
         ));
         statements.addAll(SQLModernInventoryFoundation(schemaName, companyId, databaseOwner));
-        // Notification Center tenant tables and indexes are Flyway-owned (V173/V174).
-        // The database function is the single source of truth for both migrated and new tenants.
-        statements.add("SELECT public.notification_bootstrap_tenant('" + schemaName + "')");
-        // Client trade-in foundation (party/condition columns, payable subledger,
-        // payments, condition audit). Defined in V133; safe to re-run.
-        statements.add("SELECT public.ensure_client_tradein_foundation_for_tenant('" + schemaName + "', " + companyId + ")");
-        // AR/AP open-items foundation and receipt hardening. These functions are
-        // defined by V141-V144 and must run for tenants created after Flyway has
-        // already applied those migrations.
-        statements.add("SELECT public.ensure_ar_open_items_foundation_for_tenant('" + schemaName + "', " + companyId + ")");
-        statements.add("SELECT public.ensure_ap_open_items_foundation_for_tenant('" + schemaName + "', " + companyId + ")");
-        statements.add("SELECT public.ensure_receipt_hardening_for_tenant('" + schemaName + "', " + companyId + ")");
-        statements.add("SELECT public.ensure_credit_debit_notes_for_tenant('" + schemaName + "', " + companyId + ")");
-        statements.add("SELECT public.ensure_supplier_receivables_for_tenant('" + schemaName + "', " + companyId + ")");
-        // Opening-balance import audit (V147).
-        statements.add("SELECT public.ensure_openitems_opening_import_audit_for_tenant('" + schemaName + "', " + companyId + ")");
-        // Critical workspace/receipt objects and schema-version verification are owned by Flyway V149.
-        // Keep this call last so newly-created tenants cannot be reported as current before all prior
-        // compatibility provisioning has completed.
-        statements.add("SELECT public.ensure_inventory_workspace_receipt_foundation_for_tenant('" + schemaName + "', " + companyId + ")");
-        // Damage lifecycle columns and indexes are Flyway-owned by V150.
-        statements.add("SELECT public.ensure_inventory_damage_foundation_for_tenant('" + schemaName + "', " + companyId + ")");
+        // V215 owns the dependency ordering for every post-legacy module. In
+        // particular, reporting views must be created only after all catalog
+        // column hardening has finished.
+        statements.add("SELECT public.complete_new_company_tenant_provisioning('" + schemaName + "', " + companyId + ")");
         return statements;
     }
 
@@ -863,6 +855,7 @@ public class DbCompany {
         statements.add("SELECT public.ensure_serialized_inventory_product_unit_table_for_tenant('" + schemaName + "', " + companyId + ")");
         statements.add("SELECT public.ensure_serialized_inventory_unit_costing_for_tenant('" + schemaName + "')");
         statements.add("SELECT public.ensure_serialized_inventory_imei_constraints_for_tenant('" + schemaName + "')");
+        statements.add("SELECT public.ensure_serialized_inventory_unit_template_overrides_for_tenant('" + schemaName + "')");
 
         statements.add("CREATE TABLE IF NOT EXISTS " + schemaName + ".inventory_legacy_product_mapping (" +
                 " branch_id INTEGER NOT NULL," +

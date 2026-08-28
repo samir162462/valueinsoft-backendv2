@@ -112,6 +112,8 @@ public class Product {
 
     TrackingType trackingType = TrackingType.QUANTITY;
 
+    boolean trackInventory = true;
+
     @Size(max = 100, message = "sku must be 100 characters or fewer")
     String sku;
 

@@ -7,15 +7,23 @@ import com.example.valueinsoftbackend.customerbehavior.dto.CustomerRecentOrder;
 import com.example.valueinsoftbackend.customerbehavior.dto.CustomerRetentionCohort;
 import com.example.valueinsoftbackend.customerbehavior.dto.CustomerSpendTrendPoint;
 import com.example.valueinsoftbackend.util.TenantSqlIdentifiers;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
+import javax.sql.DataSource;
 import java.math.BigDecimal;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.List;
+import java.util.Locale;
+import java.util.Optional;
 import java.util.StringJoiner;
+import java.util.function.Consumer;
 
 @Repository
 public class CustomerBehaviorRepository {
@@ -23,13 +31,75 @@ public class CustomerBehaviorRepository {
     private static final int DEFAULT_LIMIT = 25;
 
     private final NamedParameterJdbcTemplate jdbcTemplate;
+    private final NamedParameterJdbcTemplate streamingJdbcTemplate;
 
-    public CustomerBehaviorRepository(NamedParameterJdbcTemplate jdbcTemplate) {
+    public CustomerBehaviorRepository(NamedParameterJdbcTemplate jdbcTemplate,
+                                      DataSource dataSource,
+                                      @Value("${vls.customer-behavior.fetch-size:500}") int fetchSize) {
         this.jdbcTemplate = jdbcTemplate;
+        JdbcTemplate streamingTemplate = new JdbcTemplate(dataSource);
+        streamingTemplate.setFetchSize(Math.max(50, fetchSize));
+        this.streamingJdbcTemplate = new NamedParameterJdbcTemplate(streamingTemplate);
     }
 
     public List<CustomerBehaviorMetricRecord> findCustomerMetrics(CustomerBehaviorQueryScope scope) {
-        String sql = """
+        return jdbcTemplate.query(
+                customerMetricsSql(scope) + " ORDER BY c_id DESC",
+                params(scope),
+                this::mapMetricRecord);
+    }
+
+    public CustomerBehaviorMetricPage searchCustomerMetrics(
+            CustomerBehaviorQueryScope scope,
+            CustomerBehaviorSearchCriteria criteria) {
+        String ctes = customerSearchCtes(scope);
+        String predicate = customerSearchPredicate();
+        MapSqlParameterSource parameters = searchParams(scope, criteria);
+        Long totalValue = jdbcTemplate.queryForObject(
+                ctes + " SELECT COUNT(*) FROM classified WHERE " + predicate,
+                parameters,
+                Long.class);
+        long total = totalValue == null ? 0 : totalValue;
+        List<CustomerBehaviorMetricRecord> items = jdbcTemplate.query(
+                ctes + " SELECT classified.* FROM classified WHERE " + predicate
+                        + " ORDER BY " + customerSearchOrder(criteria)
+                        + " LIMIT :limit OFFSET :offset",
+                parameters,
+                this::mapMetricRecord);
+        int totalPages = total == 0
+                ? 0
+                : (int) Math.min(Integer.MAX_VALUE,
+                (total + criteria.pageSize() - 1L) / criteria.pageSize());
+        return new CustomerBehaviorMetricPage(
+                List.copyOf(items), total, criteria.page(), criteria.pageSize(), totalPages);
+    }
+
+    public Optional<CustomerBehaviorMetricRecord> findCustomerMetric(
+            CustomerBehaviorQueryScope scope,
+            long customerId) {
+        String sql = "SELECT metrics.* FROM (" + customerMetricsSql(scope) + ") metrics "
+                + "WHERE metrics.c_id = :customerId LIMIT 1";
+        List<CustomerBehaviorMetricRecord> rows = jdbcTemplate.query(
+                sql,
+                params(scope).addValue("customerId", customerId),
+                this::mapMetricRecord);
+        return rows.stream().findFirst();
+    }
+
+    @Transactional(readOnly = true, propagation = Propagation.REQUIRES_NEW)
+    public void streamCustomerMetrics(CustomerBehaviorQueryScope scope,
+                                      Consumer<CustomerBehaviorMetricRecord> consumer) {
+        streamingJdbcTemplate.query(customerMetricsSql(scope), params(scope), resultSet -> {
+            int rowNumber = 0;
+            while (resultSet.next()) {
+                consumer.accept(mapMetricRecord(resultSet, rowNumber++));
+            }
+            return null;
+        });
+    }
+
+    private String customerMetricsSql(CustomerBehaviorQueryScope scope) {
+        return """
                 WITH orders_to_date AS (
                     %s
                 ),
@@ -126,13 +196,155 @@ public class CustomerBehaviorRepository {
                 WHERE c."branchId" IN (:branchIds)
                    OR om.customer_id IS NOT NULL
                    OR hm.customer_id IS NOT NULL
-                ORDER BY c.c_id DESC
                 """.formatted(
                 orderUnionSql(scope),
                 detailLinesUnionSql(scope),
                 TenantSqlIdentifiers.clientTable(Math.toIntExact(scope.companyId()))
         );
-        return jdbcTemplate.query(sql, params(scope), this::mapMetricRecord);
+    }
+
+    private String customerSearchCtes(CustomerBehaviorQueryScope scope) {
+        return """
+                WITH metrics AS (
+                    %s
+                ),
+                calculated AS (
+                    SELECT metrics.*,
+                           COALESCE(NULLIF(BTRIM(metrics."clientName"), ''), 'Unknown customer') AS customer_name_value,
+                           COALESCE(NULLIF(BTRIM(metrics."branchName"), ''), 'Unknown branch') AS branch_name_value,
+                           COALESCE(NULLIF(BTRIM(metrics.favorite_product), ''), '') AS favorite_product_value,
+                           COALESCE(NULLIF(BTRIM(metrics.favorite_category), ''), '') AS favorite_category_value,
+                           CASE
+                               WHEN LENGTH(REGEXP_REPLACE(COALESCE(metrics."clientPhone", ''), '[^0-9+]', '', 'g')) <= 4
+                                   THEN CASE WHEN COALESCE(metrics."clientPhone", '') = '' THEN '' ELSE '****' END
+                               ELSE '****' || RIGHT(REGEXP_REPLACE(metrics."clientPhone", '[^0-9+]', '', 'g'), 4)
+                           END AS masked_phone_value,
+                           CASE WHEN metrics.last_purchase_at IS NULL THEN NULL
+                                ELSE (:toDate - CAST(metrics.last_purchase_at AS date))::bigint
+                           END AS days_inactive_value,
+                           CASE WHEN metrics."registeredTime" IS NULL THEN NULL
+                                ELSE (:toDate - CAST(metrics."registeredTime" AS date))::bigint
+                           END AS days_registered_value,
+                           ROUND(CASE WHEN metrics.gross_spend = 0 THEN 0
+                                      ELSE metrics.discount_total / metrics.gross_spend END, 4) AS discount_ratio_value,
+                           ROUND(CASE WHEN metrics.gross_spend = 0 THEN 0
+                                      ELSE metrics.return_total / metrics.gross_spend END, 4) AS return_ratio_value,
+                           ROUND(CASE WHEN metrics.total_category_spend = 0 THEN 0
+                                      ELSE metrics.favorite_category_spend / metrics.total_category_spend END, 4) AS category_ratio_value,
+                           ROUND(CASE WHEN metrics.period_order_count <= 0 THEN 0
+                                      ELSE metrics.net_spend / metrics.period_order_count END, 4) AS average_order_value
+                    FROM metrics
+                ),
+                classified AS (
+                    SELECT calculated.*,
+                           CASE
+                               WHEN historical_order_count <= 0 THEN
+                                   CASE WHEN days_registered_value IS NOT NULL
+                                                  AND days_registered_value <= :newCustomerDays
+                                        THEN 'NEW' ELSE 'DORMANT' END
+                               WHEN return_ratio_value >= :returnRiskRatio THEN 'RETURN_RISK'
+                               WHEN days_inactive_value IS NOT NULL
+                                        AND days_inactive_value >= :dormantDays THEN 'DORMANT'
+                               WHEN days_inactive_value IS NOT NULL
+                                        AND days_inactive_value >= :atRiskDays
+                                        AND days_inactive_value < :dormantDays THEN 'AT_RISK'
+                               WHEN period_order_count >= :vipMinOrders
+                                        AND net_spend >= :vipMinSpend THEN 'VIP'
+                               WHEN period_order_count >= :loyalMinOrders THEN 'LOYAL'
+                               WHEN days_registered_value IS NOT NULL
+                                        AND days_registered_value <= :newCustomerDays THEN 'NEW'
+                               WHEN discount_ratio_value >= :discountSensitiveRatio
+                                        AND period_order_count > 0 THEN 'DISCOUNT_SENSITIVE'
+                               WHEN category_ratio_value >= 0.6500
+                                        AND period_order_count > 0 THEN 'CATEGORY_LOYAL'
+                               WHEN days_inactive_value IS NOT NULL
+                                        AND days_inactive_value <= :activeCustomerDays THEN 'ACTIVE'
+                               ELSE 'ACTIVE'
+                           END AS primary_segment
+                    FROM calculated
+                )
+                """.formatted(customerMetricsSql(scope));
+    }
+
+    private String customerSearchPredicate() {
+        return """
+                period_order_count >= :minimumOrders
+                AND (
+                    :searchBlank
+                    OR CAST(c_id AS text) LIKE :searchPattern ESCAPE '!'
+                    OR LOWER(customer_name_value) LIKE :searchPattern ESCAPE '!'
+                    OR LOWER(branch_name_value) LIKE :searchPattern ESCAPE '!'
+                    OR LOWER(favorite_product_value) LIKE :searchPattern ESCAPE '!'
+                    OR LOWER(favorite_category_value) LIKE :searchPattern ESCAPE '!'
+                    OR LOWER(masked_phone_value) LIKE :searchPattern ESCAPE '!'
+                )
+                AND (
+                    CAST(:segment AS varchar) IS NULL
+                    OR primary_segment = :segment
+                    OR (:segment = 'RETURN_RISK' AND historical_order_count > 0
+                        AND return_ratio_value >= :returnRiskRatio)
+                    OR (:segment = 'DORMANT' AND historical_order_count > 0
+                        AND days_inactive_value IS NOT NULL AND days_inactive_value >= :dormantDays)
+                    OR (:segment = 'AT_RISK' AND historical_order_count > 0
+                        AND days_inactive_value IS NOT NULL AND days_inactive_value >= :atRiskDays
+                        AND days_inactive_value < :dormantDays)
+                    OR (:segment = 'VIP' AND historical_order_count > 0
+                        AND period_order_count >= :vipMinOrders AND net_spend >= :vipMinSpend)
+                    OR (:segment = 'LOYAL' AND historical_order_count > 0
+                        AND period_order_count >= :loyalMinOrders)
+                    OR (:segment = 'NEW' AND days_registered_value IS NOT NULL
+                        AND days_registered_value <= :newCustomerDays)
+                    OR (:segment = 'DISCOUNT_SENSITIVE' AND historical_order_count > 0
+                        AND discount_ratio_value >= :discountSensitiveRatio AND period_order_count > 0)
+                    OR (:segment = 'CATEGORY_LOYAL' AND historical_order_count > 0
+                        AND category_ratio_value >= 0.6500 AND period_order_count > 0)
+                    OR (:segment = 'ACTIVE' AND historical_order_count > 0
+                        AND days_inactive_value IS NOT NULL AND days_inactive_value <= :activeCustomerDays)
+                )
+                """;
+    }
+
+    private String customerSearchOrder(CustomerBehaviorSearchCriteria criteria) {
+        String expression = switch (criteria.sort()) {
+            case CUSTOMER_NAME -> "LOWER(customer_name_value)";
+            case BRANCH_NAME -> "LOWER(branch_name_value)";
+            case SEGMENT -> "primary_segment";
+            case LAST_PURCHASE -> "last_purchase_at";
+            case DAYS_INACTIVE -> "days_inactive_value";
+            case ORDERS -> "period_order_count";
+            case AVERAGE_ORDER_VALUE -> "average_order_value";
+            case FAVORITE_CATEGORY -> "LOWER(favorite_category_value)";
+            case DISCOUNT_RATIO -> "discount_ratio_value";
+            case RETURN_RATIO -> "return_ratio_value";
+            case TOTAL_SPEND -> "net_spend";
+        };
+        return expression + (criteria.ascending() ? " ASC" : " DESC") + ", c_id ASC";
+    }
+
+    private MapSqlParameterSource searchParams(CustomerBehaviorQueryScope scope,
+                                               CustomerBehaviorSearchCriteria criteria) {
+        String search = criteria.search() == null ? "" : criteria.search().trim().toLowerCase(Locale.ROOT);
+        return params(scope)
+                .addValue("toDate", scope.toDate())
+                .addValue("newCustomerDays", criteria.config().newCustomerDays())
+                .addValue("activeCustomerDays", criteria.config().activeCustomerDays())
+                .addValue("atRiskDays", criteria.config().atRiskDays())
+                .addValue("dormantDays", criteria.config().dormantDays())
+                .addValue("loyalMinOrders", criteria.config().loyalMinOrders())
+                .addValue("vipMinOrders", criteria.config().vipMinOrders())
+                .addValue("vipMinSpend", criteria.config().vipMinSpend())
+                .addValue("discountSensitiveRatio", criteria.config().discountSensitiveRatio())
+                .addValue("returnRiskRatio", criteria.config().returnRiskRatio())
+                .addValue("minimumOrders", Math.max(0, criteria.minimumOrders()))
+                .addValue("searchBlank", search.isBlank())
+                .addValue("searchPattern", "%" + escapeLike(search) + "%")
+                .addValue("segment", criteria.segment() == null ? null : criteria.segment().name())
+                .addValue("limit", criteria.pageSize())
+                .addValue("offset", (long) criteria.page() * criteria.pageSize());
+    }
+
+    private String escapeLike(String value) {
+        return value.replace("!", "!!").replace("%", "!%").replace("_", "!_");
     }
 
     public List<CustomerPreferenceItem> findTopProducts(CustomerBehaviorQueryScope scope, int limit) {

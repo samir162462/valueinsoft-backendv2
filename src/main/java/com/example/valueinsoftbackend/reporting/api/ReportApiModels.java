@@ -103,6 +103,7 @@ public final class ReportApiModels {
                                   boolean defaultColumn,
                                   boolean sortable,
                                   String drillReportKey,
+                                  String drillFilterKey,
                                   int sortOrder) {
     }
 
@@ -131,6 +132,14 @@ public final class ReportApiModels {
                                  boolean supportsPivot,
                                  boolean supportsChart,
                                  boolean supportsExport,
+                                 /**
+                                  * False for row-level registers and ledgers,
+                                  * where a summary would only restate the
+                                  * totals row (V210). The UI hides the button
+                                  * rather than offering something it knows is
+                                  * not worth pressing.
+                                  */
+                                 boolean supportsNarrative,
                                  String accuracyNoteKey,
                                  List<FieldDescriptor> fields,
                                  List<FilterDescriptor> filters,
@@ -171,12 +180,26 @@ public final class ReportApiModels {
         }
     }
 
+    /**
+     * Whether this report's headline figure agrees with the general ledger.
+     *
+     * @param status one of matched | variance | not_applicable | error
+     */
+    public record ReconciliationBlock(String status,
+                                      String ruleKey,
+                                      String description,
+                                      BigDecimal reportTotal,
+                                      BigDecimal glTotal,
+                                      BigDecimal difference) {
+    }
+
     public record RunResponse(String reportKey,
                               ResultMeta meta,
                               ResultScope scope,
                               AppliedFilters filters,
                               List<Map<String, Object>> rows,
                               Map<String, BigDecimal> totals,
+                              ReconciliationBlock reconciliation,
                               InsightBlock insight) {
     }
 }

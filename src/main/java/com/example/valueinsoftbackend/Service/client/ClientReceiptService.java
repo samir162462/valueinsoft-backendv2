@@ -9,6 +9,7 @@ import com.example.valueinsoftbackend.DatabaseRequests.DbMoney.DBMClientReceipt;
 import com.example.valueinsoftbackend.ExceptionPack.ApiException;
 import com.example.valueinsoftbackend.Model.Request.CreateClientReceiptRequest;
 import com.example.valueinsoftbackend.Model.Sales.ClientReceipt;
+import com.example.valueinsoftbackend.Model.Response.ClientReceiptsPageResponse;
 import com.example.valueinsoftbackend.util.RequestTimestampParser;
 import com.example.valueinsoftbackend.util.TenantSqlIdentifiers;
 import org.springframework.http.HttpStatus;
@@ -18,10 +19,18 @@ import org.springframework.transaction.annotation.Transactional;
 import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.Set;
+import java.util.List;
+import java.time.Duration;
+import java.time.Instant;
+import java.math.BigDecimal;
 
 @Service
 @Slf4j
 public class ClientReceiptService {
+
+    private static final int DEFAULT_HISTORY_PAGE_SIZE = 50;
+    private static final int MAX_HISTORY_PAGE_SIZE = 200;
+    private static final Duration MAX_RECEIPT_RANGE = Duration.ofDays(31);
 
     private static final Set<String> FINANCE_PAYMENT_TYPES = Set.of(
             "payment",
@@ -46,17 +55,97 @@ public class ClientReceiptService {
     }
 
     public ArrayList<ClientReceipt> getClientReceipts(int companyId, int clientId) {
-        TenantSqlIdentifiers.requirePositive(companyId, "companyId");
-        TenantSqlIdentifiers.requirePositive(clientId, "clientId");
-        return clientReceiptRepository.getClientReceipts(companyId, clientId);
+        return new ArrayList<>(getClientReceiptsPage(
+                companyId, clientId, null, null, null, MAX_HISTORY_PAGE_SIZE).items());
     }
 
     public ArrayList<ClientReceipt> getClientReceiptsByTime(int companyId, int branchId, String startTime, String endTime) {
+        return new ArrayList<>(getBranchReceiptsPage(
+                companyId, branchId, startTime, endTime, null, null, MAX_HISTORY_PAGE_SIZE).items());
+    }
+
+    public ClientReceiptsPageResponse getClientReceiptsPage(int companyId,
+                                                            int clientId,
+                                                            Instant beforeTime,
+                                                            Integer beforeId,
+                                                            Integer size) {
+        return getClientReceiptsPage(companyId, clientId, null, beforeTime, beforeId, size);
+    }
+
+    public ClientReceiptsPageResponse getClientReceiptsPage(int companyId,
+                                                            int clientId,
+                                                            Integer branchId,
+                                                            Instant beforeTime,
+                                                            Integer beforeId,
+                                                            Integer size) {
+        TenantSqlIdentifiers.requirePositive(companyId, "companyId");
+        TenantSqlIdentifiers.requirePositive(clientId, "clientId");
+        if (branchId != null) {
+            TenantSqlIdentifiers.requirePositive(branchId, "branchId");
+        }
+        Timestamp cursor = validateCursor(beforeTime, beforeId);
+        int pageSize = normalizePageSize(size);
+        List<ClientReceipt> rows = clientReceiptRepository.findClientReceiptsPage(
+                companyId, clientId, branchId, cursor, beforeId, pageSize + 1);
+        DBMClientReceipt.ClientReceiptTotals totals =
+                clientReceiptRepository.getClientReceiptTotals(companyId, clientId, branchId);
+        return toPage(rows, pageSize, totals);
+    }
+
+    public ClientReceiptsPageResponse getBranchReceiptsPage(int companyId,
+                                                            int branchId,
+                                                            String startTime,
+                                                            String endTime,
+                                                            Instant beforeTime,
+                                                            Integer beforeId,
+                                                            Integer size) {
         TenantSqlIdentifiers.requirePositive(companyId, "companyId");
         TenantSqlIdentifiers.requirePositive(branchId, "branchId");
         Timestamp start = RequestTimestampParser.parse(startTime, "startTime");
         Timestamp end = RequestTimestampParser.parse(endTime, "endTime");
-        return clientReceiptRepository.getClientReceiptsByTime(companyId, branchId, start, end);
+        if (end.before(start)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_CLIENT_RECEIPT_RANGE",
+                    "endTime must be on or after startTime");
+        }
+        if (Duration.between(start.toInstant(), end.toInstant()).compareTo(MAX_RECEIPT_RANGE) > 0) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "CLIENT_RECEIPT_RANGE_TOO_LARGE",
+                    "Client receipt date range cannot exceed 31 days");
+        }
+        Timestamp cursor = validateCursor(beforeTime, beforeId);
+        int pageSize = normalizePageSize(size);
+        List<ClientReceipt> rows = clientReceiptRepository.findBranchReceiptsPage(
+                companyId, branchId, start, end, cursor, beforeId, pageSize + 1);
+        DBMClientReceipt.ClientReceiptTotals totals =
+                clientReceiptRepository.getBranchReceiptTotals(companyId, branchId, start, end);
+        return toPage(rows, pageSize, totals);
+    }
+
+    private ClientReceiptsPageResponse toPage(List<ClientReceipt> rows,
+                                              int pageSize,
+                                              DBMClientReceipt.ClientReceiptTotals totals) {
+        boolean hasMore = rows.size() > pageSize;
+        List<ClientReceipt> items = List.copyOf(hasMore ? rows.subList(0, pageSize) : rows);
+        ClientReceipt last = items.isEmpty() ? null : items.get(items.size() - 1);
+        return new ClientReceiptsPageResponse(
+                items,
+                hasMore ? last.getTime().toInstant() : null,
+                hasMore ? last.getCrId() : null,
+                hasMore,
+                pageSize,
+                totals == null ? 0L : totals.count(),
+                totals == null || totals.amount() == null ? BigDecimal.ZERO : totals.amount());
+    }
+
+    private Timestamp validateCursor(Instant beforeTime, Integer beforeId) {
+        if ((beforeTime == null) != (beforeId == null)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_CLIENT_RECEIPT_CURSOR",
+                    "beforeTime and beforeId must be provided together");
+        }
+        return beforeTime == null ? null : Timestamp.from(beforeTime);
+    }
+
+    private int normalizePageSize(Integer size) {
+        return size == null ? DEFAULT_HISTORY_PAGE_SIZE : Math.max(1, Math.min(size, MAX_HISTORY_PAGE_SIZE));
     }
 
     @Transactional

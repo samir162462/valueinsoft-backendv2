@@ -14,9 +14,15 @@ import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.stereotype.Repository;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.sql.Timestamp;
+import java.text.Normalizer;
 import java.util.HashMap;
+import java.util.HexFormat;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 @Repository
@@ -32,18 +38,121 @@ public class DbPosProductCommandRepository {
         this.objectMapper = objectMapper;
     }
 
+    public long upsertPosQuickItem(String name, int price, int branchId, int companyId) {
+        String displayName = normalizeQuickItemDisplayName(name);
+        String normalizedName = displayName.toLowerCase(Locale.ROOT);
+        String sku = quickItemSku(branchId, normalizedName);
+        ProductLocalizedNames localizedNames = resolveLocalizedNames(displayName);
+        String productTable = TenantSqlIdentifiers.inventoryProductTable(companyId);
+        MapSqlParameterSource params = new MapSqlParameterSource()
+                .addValue("companyId", companyId)
+                .addValue("name", displayName)
+                .addValue("nameAr", localizedNames.nameAr())
+                .addValue("nameEn", localizedNames.nameEn())
+                .addValue("price", price)
+                .addValue("sku", sku);
+
+        String insertSql = """
+                INSERT INTO %s (
+                    company_id, product_name, name_ar, name_en, retail_price, lowest_price, buying_price,
+                    company_name, product_type, product_state, supplier_id, major,
+                    business_line_key, template_key, base_uom_code, pricing_policy_code,
+                    tracking_type, sku, item_type, lifecycle_status, track_inventory,
+                    is_sellable, is_purchasable, created_at, updated_at
+                ) VALUES (
+                    :companyId, :name, :nameAr, :nameEn, :price, :price, 0,
+                    'Common POS', 'SERVICE', 'New', 0, 'Common POS',
+                    'SERVICE', 'pos_quick_item', 'EA', 'FIXED_RETAIL',
+                    'QUANTITY', :sku, 'SERVICE', 'ACTIVE', FALSE,
+                    TRUE, FALSE, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+                )
+                ON CONFLICT DO NOTHING
+                RETURNING product_id
+                """.formatted(productTable);
+
+        List<Long> insertedIds = jdbcTemplate.query(
+                insertSql,
+                params,
+                (rs, rowNum) -> rs.getLong("product_id")
+        );
+
+        Long productId = insertedIds.isEmpty()
+                ? jdbcTemplate.queryForObject(
+                    "SELECT product_id FROM " + productTable + " WHERE company_id = :companyId AND lower(sku) = lower(:sku)",
+                    params,
+                    Long.class
+                )
+                : insertedIds.get(0);
+        if (productId == null || productId <= 0) {
+            throw new IllegalStateException("Saving POS quick item failed");
+        }
+
+        params.addValue("productId", productId);
+        jdbcTemplate.update("""
+                UPDATE %s
+                   SET product_name = :name,
+                       name_ar = :nameAr,
+                       name_en = :nameEn,
+                       retail_price = :price,
+                       lowest_price = :price,
+                       buying_price = 0,
+                       company_name = 'Common POS',
+                       product_type = 'SERVICE',
+                       major = 'Common POS',
+                       business_line_key = 'SERVICE',
+                       template_key = 'pos_quick_item',
+                       base_uom_code = 'EA',
+                       pricing_policy_code = 'FIXED_RETAIL',
+                       item_type = 'SERVICE',
+                       lifecycle_status = 'ACTIVE',
+                       track_inventory = FALSE,
+                       is_sellable = TRUE,
+                       is_purchasable = FALSE,
+                       updated_at = CURRENT_TIMESTAMP
+                 WHERE product_id = :productId
+                """.formatted(productTable), params);
+
+        Product quickItem = new Product();
+        quickItem.setProductId(productId.intValue());
+        quickItem.setSupplierId(0);
+        quickItem.setGroupKey("common_pos");
+        quickItem.setCategoryKey("common_pos");
+        quickItem.setSubcategoryKey("quick_items");
+        quickItem.setGroupName("Common POS");
+        quickItem.setCategoryName("Common POS");
+        quickItem.setSubcategoryName("Quick items");
+        insertBranchProductAssortment(companyId, branchId, productId, quickItem);
+        return productId;
+    }
+
+    private String normalizeQuickItemDisplayName(String name) {
+        return Normalizer.normalize(name == null ? "" : name, Normalizer.Form.NFKC)
+                .trim()
+                .replaceAll("\\s+", " ");
+    }
+
+    private String quickItemSku(int branchId, String normalizedName) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(normalizedName.getBytes(StandardCharsets.UTF_8));
+            return "POSQ-" + branchId + "-" + HexFormat.of().formatHex(digest, 0, 12);
+        } catch (NoSuchAlgorithmException exception) {
+            throw new IllegalStateException("SHA-256 is unavailable", exception);
+        }
+    }
+
     public long addProduct(Product product, String branchId, int companyId) {
         int numericBranchId = Integer.parseInt(branchId);
         ProductMetadata metadata = resolveMetadata(product);
         String sql = """
                 INSERT INTO %s (
-                    company_id, product_name, buying_day, activation_period, retail_price, lowest_price, buying_price,
+                    company_id, product_name, name_ar, name_en, buying_day, activation_period, retail_price, lowest_price, buying_price,
                     company_name, product_type, owner_name, serial, description, battery_life, owner_phone,
                     owner_ni, product_state, supplier_id, major, img_file, business_line_key, template_key, base_uom_code,
                     pricing_policy_code, tracking_type, sku, barcode, show_online, online_description, online_image_url, online_offer_price,
                     online_sort_order, online_active, created_at, updated_at
                 ) VALUES (
-                    :companyId, :productName, :buyingDay, :activationPeriod, :rPrice, :lPrice, :bPrice,
+                    :companyId, :productName, :nameAr, :nameEn, :buyingDay, :activationPeriod, :rPrice, :lPrice, :bPrice,
                     :companyName, :type, :ownerName, :serial, :description, :batteryLife, :ownerPhone,
                     :ownerNI, :productState, :supplierId, :major, :image, :businessLineKey, :templateKey, :baseUomCode,
                     :pricingPolicyCode, :trackingType, :sku, :barcode, :showOnline, :onlineDescription, :onlineImageUrl, :onlineOfferPrice,
@@ -83,6 +192,8 @@ public class DbPosProductCommandRepository {
         String sql = """
                 UPDATE %s
                 SET product_name = :productName,
+                    name_ar = :nameAr,
+                    name_en = :nameEn,
                     buying_day = :buyingDay,
                     activation_period = :activationPeriod,
                     retail_price = :rPrice,
@@ -232,9 +343,12 @@ public class DbPosProductCommandRepository {
     }
 
     private MapSqlParameterSource createProductParams(Product product, int companyId, ProductMetadata metadata) {
+        ProductLocalizedNames localizedNames = resolveLocalizedNames(product.getProductName());
         return new MapSqlParameterSource()
                 .addValue("companyId", companyId)
                 .addValue("productName", product.getProductName())
+                .addValue("nameAr", localizedNames.nameAr())
+                .addValue("nameEn", localizedNames.nameEn())
                 .addValue("activationPeriod", parseActivationPeriod(product.getActivationPeriod()))
                 .addValue("rPrice", product.getRPrice())
                 .addValue("lPrice", product.getLPrice())
@@ -265,6 +379,26 @@ public class DbPosProductCommandRepository {
                 .addValue("onlineOfferPrice", product.getOnlineOfferPrice())
                 .addValue("onlineSortOrder", product.getOnlineSortOrder())
                 .addValue("onlineActive", product.isOnlineActive());
+    }
+
+    static ProductLocalizedNames resolveLocalizedNames(String productName) {
+        String normalizedName = productName == null ? null : productName.trim();
+        if (normalizedName == null || normalizedName.isEmpty()) {
+            return new ProductLocalizedNames(null, null);
+        }
+
+        boolean containsArabic = normalizedName.codePoints()
+                .anyMatch(codePoint -> Character.UnicodeScript.of(codePoint) == Character.UnicodeScript.ARABIC);
+        boolean containsLatin = normalizedName.codePoints()
+                .anyMatch(codePoint -> Character.UnicodeScript.of(codePoint) == Character.UnicodeScript.LATIN);
+
+        if (containsArabic && containsLatin) {
+            return new ProductLocalizedNames(normalizedName, normalizedName);
+        }
+        if (containsArabic) {
+            return new ProductLocalizedNames(normalizedName, null);
+        }
+        return new ProductLocalizedNames(null, normalizedName);
     }
 
     private String firstNonBlank(String primary, String fallback) {
@@ -476,6 +610,9 @@ public class DbPosProductCommandRepository {
     }
 
     private record ProductMetadata(String businessLineKey, String templateKey, String baseUomCode, String pricingPolicyCode) {
+    }
+
+    record ProductLocalizedNames(String nameAr, String nameEn) {
     }
 
     private record AttributeDefinition(long attributeId, String dataType) {

@@ -323,7 +323,7 @@ public class InventoryProductReceiptService {
         if (attributesForNewProduct != null) {
             validateAttributes(request.getCompanyId(), template, attributesForNewProduct);
         }
-        validateSerializedUnits(request, trackingType);
+        validateSerializedUnits(request, trackingType, template);
     }
 
     private void validateRequestEnvelope(ProductReceiptRequest request) {
@@ -439,6 +439,13 @@ public class InventoryProductReceiptService {
     }
 
     private void validateAttributes(int companyId, InventoryTemplateDefinition template, Map<String, Object> attributes) {
+        validateAttributes(companyId, template, attributes, true);
+    }
+
+    private void validateAttributes(int companyId,
+                                    InventoryTemplateDefinition template,
+                                    Map<String, Object> attributes,
+                                    boolean requireAllRequiredAttributes) {
         Map<String, Object> safeAttributes = attributes == null ? Map.of() : attributes;
         Map<String, InventoryTemplateAttributeDefinition> definitions = new HashMap<>();
         for (InventoryTemplateAttributeDefinition definition : receiptRepository.findTemplateAttributes(companyId, template.templateId())) {
@@ -451,7 +458,7 @@ public class InventoryProductReceiptService {
         }
         for (InventoryTemplateAttributeDefinition definition : definitions.values()) {
             Object value = safeAttributes.get(definition.attributeKey());
-            if (definition.required() && isBlankValue(value)) {
+            if (requireAllRequiredAttributes && definition.required() && isBlankValue(value)) {
                 throw new ApiException(HttpStatus.BAD_REQUEST, "ATTRIBUTE_REQUIRED", "Missing required attribute: " + definition.attributeKey());
             }
             if (!isBlankValue(value)) {
@@ -488,7 +495,9 @@ public class InventoryProductReceiptService {
         }
     }
 
-    private void validateSerializedUnits(ProductReceiptRequest request, TrackingType trackingType) {
+    private void validateSerializedUnits(ProductReceiptRequest request,
+                                         TrackingType trackingType,
+                                         InventoryTemplateDefinition productTemplate) {
         List<SerializedUnitInput> units = request.getSerializedUnits() == null ? List.of() : request.getSerializedUnits();
         if (!trackingType.isSerialized()) {
             if (!units.isEmpty()) {
@@ -510,7 +519,36 @@ public class InventoryProductReceiptService {
             if (!uniqueIdentifiers.add(identifier.toLowerCase(Locale.ROOT))) {
                 throw new ApiException(HttpStatus.CONFLICT, "SERIALIZED_UNIT_DUPLICATE_IN_REQUEST", "Duplicate IMEI or serial in request");
             }
+            validateSerializedUnitTemplateOverride(request.getCompanyId(), trackingType, productTemplate, unit);
         }
+    }
+
+    private void validateSerializedUnitTemplateOverride(int companyId,
+                                                        TrackingType trackingType,
+                                                        InventoryTemplateDefinition productTemplate,
+                                                        SerializedUnitInput unit) {
+        String requestedTemplateKey = blankToNull(unit.getTemplateKeyOverride());
+        String normalizedRequestedTemplate = requestedTemplateKey == null ? null : normalizeTemplate(requestedTemplateKey);
+        boolean usesCustomTemplate = normalizedRequestedTemplate != null
+                && !normalizedRequestedTemplate.equals(productTemplate.templateKey());
+
+        InventoryTemplateDefinition effectiveTemplate = productTemplate;
+        if (usesCustomTemplate) {
+            effectiveTemplate = receiptRepository.findActiveTemplate(
+                            companyId,
+                            productTemplate.businessLineKey(),
+                            normalizedRequestedTemplate)
+                    .orElseThrow(() -> new ApiException(
+                            HttpStatus.BAD_REQUEST,
+                            "SERIALIZED_UNIT_TEMPLATE_INVALID",
+                            "The selected IMEI template is missing, inactive, or outside the product business line"));
+        }
+
+        validateTrackingAgainstTemplate(trackingType, effectiveTemplate);
+        Map<String, Object> overrides = unit.getAttributeOverrides() == null
+                ? Map.of()
+                : unit.getAttributeOverrides();
+        validateAttributes(companyId, effectiveTemplate, overrides, usesCustomTemplate);
     }
 
     private void insertSerializedUnitsIfRequired(ProductReceiptRequest request,
@@ -544,6 +582,20 @@ public class InventoryProductReceiptService {
             unit.setSourceClientId(clientTradeIn ? request.getReceipt().getClientId().longValue() : null);
             unit.setPurchaseReferenceType("PRODUCT_RECEIPT");
             unit.setPurchaseReferenceId(referenceId);
+            String requestedTemplate = blankToNull(input.getTemplateKeyOverride());
+            String normalizedTemplate = requestedTemplate == null ? null : normalizeTemplate(requestedTemplate);
+            unit.setTemplateKeyOverride(normalizedTemplate == null || normalizedTemplate.equals(product.templateKey())
+                    ? null
+                    : normalizedTemplate);
+            Map<String, Object> attributeOverrides = input.getAttributeOverrides() == null
+                    ? Map.of()
+                    : input.getAttributeOverrides();
+            unit.setAttributeOverrides(objectMapper.valueToTree(attributeOverrides));
+            boolean hasTemplateCustomization = unit.getTemplateKeyOverride() != null || !attributeOverrides.isEmpty();
+            unit.setTemplateOverrideUpdatedBy(hasTemplateCustomization ? actorName : null);
+            unit.setTemplateOverrideUpdatedAt(hasTemplateCustomization
+                    ? new Timestamp(System.currentTimeMillis())
+                    : null);
             long unitId = stockInOrReactivateProductUnit(unit);
 
             InventoryStockMovement movement = new InventoryStockMovement();

@@ -10,6 +10,7 @@ import com.example.valueinsoftbackend.Model.InventoryDraft.InventoryDraftKind;
 import com.example.valueinsoftbackend.Model.InventoryDraft.InventoryDraftModels;
 import com.example.valueinsoftbackend.Model.InventoryDraft.InventoryDraftStatus;
 import com.example.valueinsoftbackend.Model.Inventory.TrackingType;
+import com.example.valueinsoftbackend.Model.InventoryImport.ProductImportConfirmRequest;
 import com.example.valueinsoftbackend.Model.Request.InventoryReceipt.ProductReceiptOperationMode;
 import com.example.valueinsoftbackend.Model.Request.InventoryReceipt.ProductReceiptDetailsRequest;
 import com.example.valueinsoftbackend.Model.Request.InventoryReceipt.ProductReceiptRequest;
@@ -251,6 +252,34 @@ class InventoryDraftServiceTest {
         assertEquals("Samsung", productSnapshot.get("brandName"));
         assertEquals("S26 Ultra", productSnapshot.get("model"));
         assertEquals(Map.of("storage", "512GB"), productSnapshot.get("attributes"));
+    }
+
+    @Test
+    void newImportDraftStoresBoundedFingerprintInsteadOfEligibleRows() {
+        when(dbUsers.getUserByUserNameOrEmail("maker")).thenReturn(user(42, "maker", "InventoryClerk"));
+        when(importRepository.eligibleRowsSnapshot(11, 501L)).thenReturn(
+                new ProductImportRepository.EligibleRowsSnapshot("snapshot-sha256", 10_000));
+        AtomicReference<ObjectNode> storedPayload = new AtomicReference<>();
+        AtomicReference<String> storedHash = new AtomicReference<>();
+        when(repository.insertDraft(eq(11), eq(7), anyString(), eq(InventoryDraftKind.PRODUCT_IMPORT),
+                org.mockito.ArgumentMatchers.any(), anyString(), eq("import-501"), eq(42), eq("maker")))
+                .thenAnswer(invocation -> {
+                    storedPayload.set(((ObjectNode) invocation.getArgument(4)).deepCopy());
+                    storedHash.set(invocation.getArgument(5));
+                    return 99L;
+                });
+        when(repository.findById(11, 7, 99L)).thenAnswer(invocation -> Optional.of(
+                draft(42, InventoryDraftStatus.COMPLETED, 0L, InventoryDraftKind.PRODUCT_IMPORT,
+                        storedPayload.get(), storedHash.get())));
+
+        InventoryDraftModels.DraftResponse response = service.createAndSubmitImport(
+                "maker", 11, 7, 501L, new ProductImportConfirmRequest(), "import-501");
+
+        Map<?, ?> payload = (Map<?, ?>) response.payload();
+        assertEquals("snapshot-sha256", payload.get("importItemsFingerprint"));
+        assertEquals(10_000, payload.get("importItemCount"));
+        assertFalse(payload.containsKey("importItems"));
+        verify(importRepository, never()).eligibleRowsForImport(anyInt(), anyLong());
     }
 
     private DbInventoryDraftRepository.DraftRecord draft(int makerUserId,

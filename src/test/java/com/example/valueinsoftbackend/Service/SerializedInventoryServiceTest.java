@@ -4,6 +4,7 @@ import com.example.valueinsoftbackend.DatabaseRequests.DbPOS.DbInventoryProductT
 import com.example.valueinsoftbackend.DatabaseRequests.DbPOS.DbInventoryProductUnitRepository;
 import com.example.valueinsoftbackend.DatabaseRequests.DbPOS.DbInventoryStockMovementRepository;
 import com.example.valueinsoftbackend.DatabaseRequests.InventoryWorkspace.DbInventoryWorkspaceCommandGateway;
+import com.example.valueinsoftbackend.DatabaseRequests.InventoryCatalog.InventoryCatalogRepository;
 import com.example.valueinsoftbackend.Service.finance.FinanceOperationalPostingService;
 import com.example.valueinsoftbackend.ExceptionPack.ApiException;
 import com.example.valueinsoftbackend.Model.Inventory.InventoryMovementType;
@@ -23,6 +24,7 @@ import org.springframework.dao.DuplicateKeyException;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -40,6 +42,7 @@ class SerializedInventoryServiceTest {
     private DbInventoryStockMovementRepository stockMovementRepository;
     private FinanceOperationalPostingService financeOperationalPostingService;
     private DbInventoryWorkspaceCommandGateway workspaceCommandGateway;
+    private InventoryCatalogRepository inventoryCatalogRepository;
     private SerializedInventoryService service;
 
     @BeforeEach
@@ -49,7 +52,54 @@ class SerializedInventoryServiceTest {
         stockMovementRepository = Mockito.mock(DbInventoryStockMovementRepository.class);
         financeOperationalPostingService = Mockito.mock(FinanceOperationalPostingService.class);
         workspaceCommandGateway = Mockito.mock(DbInventoryWorkspaceCommandGateway.class);
-        service = new SerializedInventoryService(productUnitRepository, productTrackingRepository, stockMovementRepository, financeOperationalPostingService, workspaceCommandGateway);
+        inventoryCatalogRepository = Mockito.mock(InventoryCatalogRepository.class);
+        service = new SerializedInventoryService(
+                productUnitRepository,
+                productTrackingRepository,
+                stockMovementRepository,
+                financeOperationalPostingService,
+                workspaceCommandGateway,
+                inventoryCatalogRepository,
+                new com.fasterxml.jackson.databind.ObjectMapper());
+    }
+
+    @Test
+    void unitTemplateOverrideKeepsProductTemplateAsFallbackAndAuditsTheChange() {
+        ProductUnit unit = unit(7001, 7, 3, 41, ProductUnitStatus.AVAILABLE);
+        unit.setVersion(4);
+        unit.setAttributeOverrides(new com.fasterxml.jackson.databind.ObjectMapper().createObjectNode());
+        ProductUnit saved = unit(7001, 7, 3, 41, ProductUnitStatus.AVAILABLE);
+        saved.setVersion(5);
+
+        when(productUnitRepository.findById(7, 7001)).thenReturn(Optional.of(unit), Optional.of(saved));
+        when(inventoryCatalogRepository.findById(7, 3, 41)).thenReturn(Optional.of(Map.of(
+                "templateKey", "mobile_device",
+                "businessLineKey", "MOBILE",
+                "attributes", Map.of("storage", "256", "color", "Blue")
+        )));
+        when(inventoryCatalogRepository.metadata(7, 3)).thenReturn(Map.of(
+                "templates", List.of(Map.of(
+                        "templateKey", "mobile_device",
+                        "businessLineKey", "MOBILE",
+                        "supportsSerial", true
+                )),
+                "attributeDefinitions", List.of(
+                        Map.of("templateKey", "mobile_device", "attributeKey", "storage", "required", true),
+                        Map.of("templateKey", "mobile_device", "attributeKey", "color", "required", false)
+                )
+        ));
+        when(productUnitRepository.updateUnitTemplateOverride(
+                7, 3, 41, 7001, 4, null, "{\"color\":\"Red\"}", "clerk"
+        )).thenReturn(1);
+
+        ProductUnit result = service.updateSerializedUnitTemplateOverride(
+                7, 3, 41, 7001, null, Map.of("color", "Red"), 4, "clerk"
+        );
+
+        assertEquals(5, result.getVersion());
+        verify(productUnitRepository).insertTemplateOverrideAudit(
+                7, 3, 41, 7001, null, null, "{}", "{\"color\":\"Red\"}", "clerk"
+        );
     }
 
     @Test

@@ -1,5 +1,6 @@
 package com.example.valueinsoftbackend.Service;
 
+import java.io.InputStream;
 import java.net.URL;
 
 public interface StorageService {
@@ -28,6 +29,13 @@ public interface StorageService {
      * @param contentType The MIME type.
      */
     void uploadFile(String key, byte[] content, String contentType);
+
+    /**
+     * Streams a known-length object directly to storage without first copying
+     * the complete object into a JVM byte array. The caller owns the stream;
+     * implementations consume it synchronously and do not close it.
+     */
+    void uploadFile(String key, InputStream content, long contentLength, String contentType);
 
     /**
      * Deletes a file from storage.

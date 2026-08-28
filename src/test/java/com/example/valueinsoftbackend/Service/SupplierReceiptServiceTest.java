@@ -4,6 +4,7 @@ import com.example.valueinsoftbackend.DatabaseRequests.DbMoney.DBMSupplierReceip
 import com.example.valueinsoftbackend.Model.Finance.FinancePostingRequestItem;
 import com.example.valueinsoftbackend.Model.Request.SupplierReceiptCreateRequest;
 import com.example.valueinsoftbackend.Model.Sales.SupplierReceipt;
+import com.example.valueinsoftbackend.Model.Response.SupplierReceiptsPageResponse;
 import com.example.valueinsoftbackend.Service.finance.FinanceOperationalPostingService;
 import com.example.valueinsoftbackend.Service.openitems.ApOpenItemService;
 import com.example.valueinsoftbackend.Model.OpenItems.OpenItemsWriteModels;
@@ -16,12 +17,14 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.UUID;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.verify;
 
 class SupplierReceiptServiceTest {
 
@@ -82,6 +85,37 @@ class SupplierReceiptServiceTest {
         assertEquals(91, response.getSrId());
         assertEquals("failed", response.getPostingStatus());
         assertEquals("No open fiscal period", response.getPostingFailureReason());
+    }
+
+    @Test
+    void receiptPageClampsToTwoHundredAndPreservesExactTotals() {
+        SupplierReceipt row = createdReceipt();
+        when(supplierReceiptRepository.findSupplierReceiptsPage(
+                COMPANY_ID, 88, null, null, 201)).thenReturn(List.of(row));
+        when(supplierReceiptRepository.getSupplierReceiptTotals(COMPANY_ID, 88))
+                .thenReturn(new DBMSupplierReceipt.SupplierReceiptTotals(321, BigDecimal.valueOf(9000)));
+
+        SupplierReceiptsPageResponse page = supplierReceiptService.getSupplierReceiptsPage(
+                COMPANY_ID, 88, null, null, 9_999);
+
+        assertEquals(200, page.pageSize());
+        assertEquals(321, page.totalCount());
+        assertEquals(BigDecimal.valueOf(9000), page.totalAmount());
+        assertEquals(List.of(row), page.items());
+        verify(supplierReceiptRepository).findSupplierReceiptsPage(
+                COMPANY_ID, 88, null, null, 201);
+    }
+
+    @Test
+    void legacyReceiptListUsesTheBoundedPage() {
+        when(supplierReceiptRepository.findSupplierReceiptsPage(
+                COMPANY_ID, 88, null, null, 201)).thenReturn(List.of());
+        when(supplierReceiptRepository.getSupplierReceiptTotals(COMPANY_ID, 88))
+                .thenReturn(new DBMSupplierReceipt.SupplierReceiptTotals(0, BigDecimal.ZERO));
+
+        assertEquals(List.of(), supplierReceiptService.getSupplierReceipts(COMPANY_ID, 88));
+        verify(supplierReceiptRepository).findSupplierReceiptsPage(
+                COMPANY_ID, 88, null, null, 201);
     }
 
     private SupplierReceiptCreateRequest buildRequest() {

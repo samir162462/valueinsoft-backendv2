@@ -1,6 +1,7 @@
 package com.example.valueinsoftbackend.Service.eod;
 
 import com.example.valueinsoftbackend.fx.repository.FxSchedulerLockRepository;
+import com.example.valueinsoftbackend.Service.operations.DatabaseQuietHoursPolicy;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
@@ -10,8 +11,10 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class EndOfDayRunnerTest {
@@ -19,7 +22,8 @@ class EndOfDayRunnerTest {
     @Test
     void runsChecksInOrderAndContinuesAfterFailure() {
         FxSchedulerLockRepository lockRepository = mock(FxSchedulerLockRepository.class);
-        when(lockRepository.tryAcquire("end-of-day", anyString(), Duration.ofHours(20))).thenReturn(true);
+        DatabaseQuietHoursPolicy quietHoursPolicy = allowingQuietHoursPolicy();
+        when(lockRepository.tryAcquire(eq("end-of-day"), anyString(), eq(Duration.ofHours(20)))).thenReturn(true);
         List<String> calls = new ArrayList<>();
 
         EndOfDayCheck second = check("second", 200, calls, false);
@@ -27,6 +31,7 @@ class EndOfDayRunnerTest {
         EndOfDayRunner runner = new EndOfDayRunner(
                 List.of(second, failingFirst),
                 lockRepository,
+                quietHoursPolicy,
                 "Africa/Cairo",
                 20
         );
@@ -43,11 +48,13 @@ class EndOfDayRunnerTest {
     @Test
     void skipsAllChecksWhenAnotherInstanceOwnsTheLock() {
         FxSchedulerLockRepository lockRepository = mock(FxSchedulerLockRepository.class);
-        when(lockRepository.tryAcquire("end-of-day", anyString(), Duration.ofHours(20))).thenReturn(false);
+        DatabaseQuietHoursPolicy quietHoursPolicy = allowingQuietHoursPolicy();
+        when(lockRepository.tryAcquire(eq("end-of-day"), anyString(), eq(Duration.ofHours(20)))).thenReturn(false);
         List<String> calls = new ArrayList<>();
         EndOfDayRunner runner = new EndOfDayRunner(
                 List.of(check("billing", 100, calls, false)),
                 lockRepository,
+                quietHoursPolicy,
                 "Africa/Cairo",
                 20
         );
@@ -56,7 +63,28 @@ class EndOfDayRunnerTest {
 
         assertThat(summary.executed()).isFalse();
         assertThat(calls).isEmpty();
-        verify(lockRepository).tryAcquire("end-of-day", anyString(), Duration.ofHours(20));
+        verify(lockRepository).tryAcquire(eq("end-of-day"), anyString(), eq(Duration.ofHours(20)));
+    }
+
+    @Test
+    void quietHoursSkipBeforeDatabaseLockIsAttempted() {
+        FxSchedulerLockRepository lockRepository = mock(FxSchedulerLockRepository.class);
+        DatabaseQuietHoursPolicy quietHoursPolicy = mock(DatabaseQuietHoursPolicy.class);
+        when(quietHoursPolicy.tryAcquireBackgroundExecution("end-of-day")).thenReturn(false);
+
+        EndOfDayRunner runner = new EndOfDayRunner(
+                List.of(), lockRepository, quietHoursPolicy, "Africa/Cairo", 20);
+
+        EndOfDayRunSummary summary = runner.run();
+
+        assertThat(summary.executed()).isFalse();
+        verifyNoInteractions(lockRepository);
+    }
+
+    private DatabaseQuietHoursPolicy allowingQuietHoursPolicy() {
+        DatabaseQuietHoursPolicy policy = mock(DatabaseQuietHoursPolicy.class);
+        when(policy.tryAcquireBackgroundExecution("end-of-day")).thenReturn(true);
+        return policy;
     }
 
     private EndOfDayCheck check(String name, int order, List<String> calls, boolean fail) {

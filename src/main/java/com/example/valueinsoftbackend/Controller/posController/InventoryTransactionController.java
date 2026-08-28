@@ -13,6 +13,7 @@ import com.example.valueinsoftbackend.Model.Request.CreateInventoryTransactionRe
 import com.example.valueinsoftbackend.Model.Request.Inventory.SerializedUnitIdentifierUpdateRequest;
 import com.example.valueinsoftbackend.Model.Request.Inventory.SerializedUnitStockInRequest;
 import com.example.valueinsoftbackend.Model.Request.Inventory.SerializedUnitTransferRequest;
+import com.example.valueinsoftbackend.Model.Request.Inventory.SerializedUnitTemplateOverrideRequest;
 import com.example.valueinsoftbackend.Model.Request.InventoryTransactionQueryRequest;
 import com.example.valueinsoftbackend.Service.SerializedInventoryService;
 import com.example.valueinsoftbackend.Service.inventory.InventoryTransactionService;
@@ -188,6 +189,31 @@ public class InventoryTransactionController {
                 body.getImei(),
                 body.getSerialNumber(),
                 body.getConditionCode()
+        ));
+    }
+
+    @PutMapping("/SerializedUnits/{companyId}/{branchId}/{productId}/{productUnitId}/template")
+    public ResponseEntity<Object> updateSerializedUnitTemplate(@PathVariable("companyId") long companyId,
+                                                               @PathVariable("branchId") long branchId,
+                                                               @PathVariable("productId") long productId,
+                                                               @PathVariable("productUnitId") long productUnitId,
+                                                               @Valid @RequestBody SerializedUnitTemplateOverrideRequest body,
+                                                               Principal principal) {
+        authorizationService.assertAuthenticatedCapability(
+                principal.getName(),
+                (int) companyId,
+                (int) branchId,
+                "inventory.item.edit"
+        );
+        return ResponseEntity.ok(serializedInventoryService.updateSerializedUnitTemplateOverride(
+                companyId,
+                branchId,
+                productId,
+                productUnitId,
+                body.getTemplateKeyOverride(),
+                body.getAttributeOverrides(),
+                body.getExpectedVersion(),
+                principal.getName()
         ));
     }
 

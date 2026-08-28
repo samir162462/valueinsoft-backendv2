@@ -6,17 +6,22 @@ package com.example.valueinsoftbackend.Controller.MoneyController;
 
 import com.example.valueinsoftbackend.Model.Request.CreateClientReceiptRequest;
 import com.example.valueinsoftbackend.Model.Sales.ClientReceipt;
+import com.example.valueinsoftbackend.Model.Response.ClientReceiptsPageResponse;
+import com.example.valueinsoftbackend.Config.EndpointOwnership;
 import com.example.valueinsoftbackend.Service.security.AuthorizationService;
 import com.example.valueinsoftbackend.Service.client.ClientReceiptService;
 import com.example.valueinsoftbackend.notification.producer.NotificationPilotIntegrationService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.http.ResponseEntity;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Positive;
 import java.security.Principal;
 import java.util.ArrayList;
+import java.time.Instant;
 
 @RestController
 @Validated
@@ -40,7 +45,8 @@ public class ClientReceiptController {
     }
 
     @GetMapping("/{companyId}/{clientId}")
-    public ArrayList<ClientReceipt> clientReceipts(
+    @Deprecated(forRemoval = true)
+    public ResponseEntity<Object> clientReceipts(
             @PathVariable @Positive int companyId,
             @PathVariable @Positive int clientId,
             Principal principal
@@ -51,11 +57,13 @@ public class ClientReceiptController {
                 null,
                 "finance.entry.read"
         );
-        return clientReceiptService.getClientReceipts(companyId, clientId);
+        String successor = "/CR/v2/" + companyId + "/clients/" + clientId + "?size=200";
+        return deprecatedResponse(successor, clientReceiptService.getClientReceipts(companyId, clientId));
     }
 
     @GetMapping("/{companyId}/{branchId}/{startTime}/{endTime}")
-    public ArrayList<ClientReceipt> clientReceiptsByTime(
+    @Deprecated(forRemoval = true)
+    public ResponseEntity<Object> clientReceiptsByTime(
             @PathVariable @Positive int companyId,
             @PathVariable @Positive int branchId,
             @PathVariable String startTime,
@@ -68,7 +76,55 @@ public class ClientReceiptController {
                 branchId,
                 "finance.entry.read"
         );
-        return clientReceiptService.getClientReceiptsByTime(companyId, branchId, startTime, endTime);
+        String successor = "/CR/v2/" + companyId + "/branches/" + branchId
+                + "?startTime=" + startTime + "&endTime=" + endTime + "&size=200";
+        return deprecatedResponse(successor,
+                clientReceiptService.getClientReceiptsByTime(companyId, branchId, startTime, endTime));
+    }
+
+    @GetMapping("/v2/{companyId}/clients/{clientId}")
+    @EndpointOwnership(
+            consumer = EndpointOwnership.Consumer.COMPANY_UI,
+            owner = "client-finance-history",
+            capability = "finance.entry.read",
+            dataScope = EndpointOwnership.DataScope.COMPANY
+    )
+    public ClientReceiptsPageResponse clientReceiptsPage(
+            @PathVariable @Positive int companyId,
+            @PathVariable @Positive int clientId,
+            @RequestParam(required = false) @Positive Integer branchId,
+            @RequestParam(required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant beforeTime,
+            @RequestParam(required = false) @Positive Integer beforeId,
+            @RequestParam(required = false) @Positive Integer size,
+            Principal principal) {
+        authorizationService.assertAuthenticatedCapability(
+                principal.getName(), companyId, branchId, "finance.entry.read");
+        return clientReceiptService.getClientReceiptsPage(
+                companyId, clientId, branchId, beforeTime, beforeId, size);
+    }
+
+    @GetMapping("/v2/{companyId}/branches/{branchId}")
+    @EndpointOwnership(
+            consumer = EndpointOwnership.Consumer.BRANCH_UI,
+            owner = "branch-finance-history",
+            capability = "finance.entry.read",
+            dataScope = EndpointOwnership.DataScope.COMPANY_BRANCH
+    )
+    public ClientReceiptsPageResponse branchReceiptsPage(
+            @PathVariable @Positive int companyId,
+            @PathVariable @Positive int branchId,
+            @RequestParam String startTime,
+            @RequestParam String endTime,
+            @RequestParam(required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant beforeTime,
+            @RequestParam(required = false) @Positive Integer beforeId,
+            @RequestParam(required = false) @Positive Integer size,
+            Principal principal) {
+        authorizationService.assertAuthenticatedCapability(
+                principal.getName(), companyId, branchId, "finance.entry.read");
+        return clientReceiptService.getBranchReceiptsPage(
+                companyId, branchId, startTime, endTime, beforeTime, beforeId, size);
     }
 
     @PostMapping("/{companyId}")
@@ -95,5 +151,13 @@ public class ClientReceiptController {
                     principal.getName());
         }
         return created;
+    }
+
+    private ResponseEntity<Object> deprecatedResponse(String successor, Object body) {
+        return ResponseEntity.ok()
+                .header("Deprecation", "true")
+                .header("Sunset", "Wed, 30 Sep 2026 23:59:59 GMT")
+                .header("Link", "<" + successor + ">; rel=\"successor-version\"")
+                .body(body);
     }
 }

@@ -14,7 +14,7 @@ import static org.mockito.Mockito.when;
 class OpenItemsMetricsTest {
 
     @Test
-    void exposesCountersTimerAndTenantDriftGauge() {
+    void exposesCountersTimerAndLowCardinalityDriftSummary() {
         SimpleMeterRegistry registry = new SimpleMeterRegistry();
         OpenItemsMetrics metrics = new OpenItemsMetrics(registry);
 
@@ -27,8 +27,10 @@ class OpenItemsMetricsTest {
         assertEquals(1D, registry.get("valueinsoft.openitems.idempotency.replays").counter().count());
         assertEquals(1D, registry.get("valueinsoft.openitems.trigger.rejections").counter().count());
         assertEquals(1L, registry.get("valueinsoft.openitems.allocation.latency").timer().count());
+        assertEquals(1L, registry.get("valueinsoft.openitems.reconciliation.drift")
+                .tag("side", "AR").summary().count());
         assertEquals(12.5D, registry.get("valueinsoft.openitems.reconciliation.drift")
-                .tag("company_id", "7").tag("side", "AR").gauge().value());
+                .tag("side", "AR").summary().totalAmount());
     }
 
     @Test

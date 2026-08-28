@@ -357,7 +357,11 @@ class InventoryTransactionEndpointIntegrationTest extends AbstractIntegrationTes
                 now,
                 now,
                 now,
-                1
+                1,
+                null,
+                null,
+                null,
+                null
         );
     }
 

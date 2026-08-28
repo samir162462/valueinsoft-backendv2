@@ -125,6 +125,11 @@ public class BranchSettingsService {
                 : request.getItems();
 
         for (BranchSettingValueInput item : items) {
+            if ("inventory.receiptWorkflowMode".equals(item.getSettingKey())) {
+                throw new ApiException(HttpStatus.CONFLICT,
+                        "INVENTORY_DRAFT_POLICY_DEDICATED_ENDPOINT_REQUIRED",
+                        "Inventory receipt workflow mode requires the versioned policy endpoint, a reason, and an audit record");
+            }
             BranchSettingDefinitionConfig definition = definitionMap.get(item.getSettingKey());
             if (definition == null) {
                 throw new ApiException(HttpStatus.BAD_REQUEST, "BRANCH_SETTING_UNKNOWN", "Unknown branch setting key: " + item.getSettingKey());

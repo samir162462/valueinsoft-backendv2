@@ -19,8 +19,10 @@ import com.example.valueinsoftbackend.customerbehavior.dto.CustomerSegment;
 import com.example.valueinsoftbackend.customerbehavior.dto.CustomerSegmentSummary;
 import com.example.valueinsoftbackend.customerbehavior.repository.CustomerBehaviorConfigRepository;
 import com.example.valueinsoftbackend.customerbehavior.repository.CustomerBehaviorMetricRecord;
+import com.example.valueinsoftbackend.customerbehavior.repository.CustomerBehaviorMetricPage;
 import com.example.valueinsoftbackend.customerbehavior.repository.CustomerBehaviorQueryScope;
 import com.example.valueinsoftbackend.customerbehavior.repository.CustomerBehaviorRepository;
+import com.example.valueinsoftbackend.customerbehavior.repository.CustomerBehaviorSearchCriteria;
 import com.example.valueinsoftbackend.customerbehavior.security.CustomerBehaviorRequestContext;
 import com.example.valueinsoftbackend.customerbehavior.security.CustomerBehaviorSecurityService;
 import lombok.extern.slf4j.Slf4j;
@@ -36,7 +38,6 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Locale;
@@ -158,10 +159,8 @@ public class CustomerBehaviorService {
                                                        String locale) {
         CustomerBehaviorConfig config = loadConfig(requestContext.companyId());
         CustomerBehaviorQueryScope scope = buildScope(requestContext, filter, config);
-        List<CustomerBehaviorRow> rows = materializeRows(scope, config);
-        CustomerBehaviorRow row = rows.stream()
-                .filter(item -> item.customerId() == customerId)
-                .findFirst()
+        CustomerBehaviorRow row = repository.findCustomerMetric(scope, customerId)
+                .map(record -> toRow(record, scope.toDate(), config))
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "CUSTOMER_BEHAVIOR_CUSTOMER_NOT_FOUND", "Customer was not found in the selected branch scope"));
         List<CustomerRecentOrder> recentOrders = repository.findRecentOrders(scope, customerId, 10);
         return new CustomerBehaviorProfile(
@@ -204,10 +203,12 @@ public class CustomerBehaviorService {
         long startedAt = System.nanoTime();
         CustomerBehaviorConfig config = loadConfig(requestContext.companyId());
         CustomerBehaviorQueryScope scope = buildScope(requestContext, filter, config);
-        List<CustomerBehaviorRow> rows = materializeRows(scope, config);
-        CustomerBehaviorOverview overview = buildOverview(scope, config, rows);
+        OverviewAccumulator accumulator = new OverviewAccumulator(scope, config);
+        repository.streamCustomerMetrics(scope, record ->
+                accumulator.accept(toRow(record, scope.toDate(), config)));
+        CustomerBehaviorOverview overview = accumulator.build();
         log.info("Customer behavior overview companyId={} branches={} rows={} durationMs={}",
-                requestContext.companyId(), requestContext.branchIds(), rows.size(), elapsedMs(startedAt));
+                requestContext.companyId(), requestContext.branchIds(), accumulator.rowCount(), elapsedMs(startedAt));
         return overview;
     }
 
@@ -215,14 +216,18 @@ public class CustomerBehaviorService {
         long startedAt = System.nanoTime();
         CustomerBehaviorConfig config = loadConfig(requestContext.companyId());
         CustomerBehaviorQueryScope scope = buildScope(requestContext, filter, config);
-        List<CustomerBehaviorRow> rows = materializeRows(scope, config);
-        List<CustomerBehaviorRow> filtered = rows.stream()
-                .filter(row -> matchesFilter(row, filter))
-                .sorted(comparator(filter))
-                .toList();
-        CustomerBehaviorPage<CustomerBehaviorRow> page = page(filtered, filter);
+        CustomerBehaviorMetricPage metricPage = repository.searchCustomerMetrics(
+                scope, searchCriteria(filter, config));
+        CustomerBehaviorPage<CustomerBehaviorRow> page = new CustomerBehaviorPage<>(
+                metricPage.items().stream()
+                        .map(record -> toRow(record, scope.toDate(), config))
+                        .toList(),
+                metricPage.total(),
+                metricPage.page(),
+                metricPage.pageSize(),
+                metricPage.totalPages());
         log.info("Customer behavior customer search companyId={} branches={} rows={} returned={} durationMs={}",
-                requestContext.companyId(), requestContext.branchIds(), filtered.size(), page.items().size(), elapsedMs(startedAt));
+                requestContext.companyId(), requestContext.branchIds(), page.total(), page.items().size(), elapsedMs(startedAt));
         return page;
     }
 
@@ -238,88 +243,121 @@ public class CustomerBehaviorService {
         );
     }
 
-    private CustomerBehaviorOverview buildOverview(CustomerBehaviorQueryScope scope,
-                                                   CustomerBehaviorConfig config,
-                                                   List<CustomerBehaviorRow> rows) {
-        long registered = rows.stream()
-                .filter(row -> row.branchId() != null && scope.branchIds().contains(row.branchId()))
-                .count();
-        long purchasing = rows.stream().filter(row -> row.orders() > 0).count();
-        long repeat = rows.stream().filter(row -> row.orders() >= 2).count();
-        long active = rows.stream().filter(row -> row.daysSinceLastPurchase() != null
-                && row.daysSinceLastPurchase() <= config.activeCustomerDays()).count();
-        long atRisk = rows.stream().filter(row -> row.segment() == CustomerSegment.AT_RISK
-                || row.secondaryFlags().contains(CustomerSegment.AT_RISK)).count();
+    private final class OverviewAccumulator {
+        private final CustomerBehaviorQueryScope scope;
+        private final CustomerBehaviorConfig config;
+        private final Map<CustomerSegment, SegmentAccumulator> segments =
+                new EnumMap<>(CustomerSegment.class);
+        private long rowCount;
+        private long registered;
+        private long purchasing;
+        private long active;
+        private long repeat;
+        private long atRisk;
+        private long orders;
+        private BigDecimal gross = BigDecimal.ZERO;
+        private BigDecimal net = BigDecimal.ZERO;
+        private BigDecimal discount = BigDecimal.ZERO;
+        private BigDecimal returned = BigDecimal.ZERO;
+        private BigDecimal basketNumerator = BigDecimal.ZERO;
 
-        BigDecimal gross = rows.stream().map(CustomerBehaviorRow::grossSpend)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
-        BigDecimal net = rows.stream().map(CustomerBehaviorRow::totalSpend)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
-        BigDecimal discount = rows.stream().map(CustomerBehaviorRow::discountTotal)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
-        BigDecimal returned = rows.stream().map(CustomerBehaviorRow::returnTotal)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
-        long orders = rows.stream().mapToLong(CustomerBehaviorRow::orders).sum();
-        BigDecimal basketNumerator = rows.stream()
-                .map(row -> row.averageBasketSize().multiply(BigDecimal.valueOf(row.orders())))
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        private OverviewAccumulator(CustomerBehaviorQueryScope scope,
+                                    CustomerBehaviorConfig config) {
+            this.scope = scope;
+            this.config = config;
+            for (CustomerSegment segment : CustomerSegment.values()) {
+                segments.put(segment, new SegmentAccumulator());
+            }
+        }
 
-        return new CustomerBehaviorOverview(
-                scope.fromDate(),
-                scope.toDate(),
-                scope.branchIds(),
-                config.currencyCode(),
-                config.timezone(),
-                registered,
-                purchasing,
-                active,
-                repeat,
-                CustomerBehaviorMath.ratio(repeat, purchasing),
-                CustomerBehaviorMath.divide(net, orders),
-                net,
-                gross,
-                discount.setScale(4, RoundingMode.HALF_UP),
-                returned.setScale(4, RoundingMode.HALF_UP),
-                CustomerBehaviorMath.divide(basketNumerator, orders),
-                atRisk,
-                segmentSummaries(rows),
-                CustomerBehaviorMetricRules.defaultDataQualityWarnings()
-        );
+        private void accept(CustomerBehaviorRow row) {
+            rowCount++;
+            if (row.branchId() != null && scope.branchIds().contains(row.branchId())) {
+                registered++;
+            }
+            if (row.orders() > 0) {
+                purchasing++;
+            }
+            if (row.orders() >= 2) {
+                repeat++;
+            }
+            if (row.daysSinceLastPurchase() != null
+                    && row.daysSinceLastPurchase() <= config.activeCustomerDays()) {
+                active++;
+            }
+            if (row.segment() == CustomerSegment.AT_RISK
+                    || row.secondaryFlags().contains(CustomerSegment.AT_RISK)) {
+                atRisk++;
+            }
+            orders += row.orders();
+            gross = gross.add(row.grossSpend());
+            net = net.add(row.totalSpend());
+            discount = discount.add(row.discountTotal());
+            returned = returned.add(row.returnTotal());
+            basketNumerator = basketNumerator.add(
+                    row.averageBasketSize().multiply(BigDecimal.valueOf(row.orders())));
+            segments.get(row.segment()).accept(row);
+        }
+
+        private CustomerBehaviorOverview build() {
+            List<CustomerSegmentSummary> summaries = new ArrayList<>();
+            for (CustomerSegment segment : CustomerSegment.values()) {
+                SegmentAccumulator value = segments.get(segment);
+                summaries.add(new CustomerSegmentSummary(
+                        segment,
+                        label(segment),
+                        value.customers,
+                        value.netSpend,
+                        CustomerBehaviorMath.divide(value.netSpend, value.orders),
+                        CustomerBehaviorMath.ratio(
+                                value.repeatCustomers, value.purchasingCustomers)));
+            }
+
+            return new CustomerBehaviorOverview(
+                    scope.fromDate(),
+                    scope.toDate(),
+                    scope.branchIds(),
+                    config.currencyCode(),
+                    config.timezone(),
+                    registered,
+                    purchasing,
+                    active,
+                    repeat,
+                    CustomerBehaviorMath.ratio(repeat, purchasing),
+                    CustomerBehaviorMath.divide(net, orders),
+                    net,
+                    gross,
+                    discount.setScale(4, RoundingMode.HALF_UP),
+                    returned.setScale(4, RoundingMode.HALF_UP),
+                    CustomerBehaviorMath.divide(basketNumerator, orders),
+                    atRisk,
+                    summaries,
+                    CustomerBehaviorMetricRules.defaultDataQualityWarnings());
+        }
+
+        private long rowCount() {
+            return rowCount;
+        }
     }
 
-    private List<CustomerSegmentSummary> segmentSummaries(List<CustomerBehaviorRow> rows) {
-        Map<CustomerSegment, List<CustomerBehaviorRow>> bySegment = new EnumMap<>(CustomerSegment.class);
-        for (CustomerSegment segment : CustomerSegment.values()) {
-            bySegment.put(segment, new ArrayList<>());
-        }
-        for (CustomerBehaviorRow row : rows) {
-            bySegment.get(row.segment()).add(row);
-        }
+    private static final class SegmentAccumulator {
+        private long customers;
+        private long purchasingCustomers;
+        private long repeatCustomers;
+        private long orders;
+        private BigDecimal netSpend = BigDecimal.ZERO;
 
-        List<CustomerSegmentSummary> summaries = new ArrayList<>();
-        for (CustomerSegment segment : CustomerSegment.values()) {
-            List<CustomerBehaviorRow> segmentRows = bySegment.get(segment);
-            long customers = segmentRows.size();
-            long purchasingCustomers = segmentRows.stream().filter(row -> row.orders() > 0).count();
-            long repeatCustomers = segmentRows.stream().filter(row -> row.orders() >= 2).count();
-            long orders = segmentRows.stream().mapToLong(CustomerBehaviorRow::orders).sum();
-            BigDecimal netSpend = segmentRows.stream().map(CustomerBehaviorRow::totalSpend).reduce(BigDecimal.ZERO, BigDecimal::add);
-            summaries.add(new CustomerSegmentSummary(
-                    segment,
-                    label(segment),
-                    customers,
-                    netSpend,
-                    CustomerBehaviorMath.divide(netSpend, orders),
-                    CustomerBehaviorMath.ratio(repeatCustomers, purchasingCustomers)
-            ));
+        private void accept(CustomerBehaviorRow row) {
+            customers++;
+            if (row.orders() > 0) {
+                purchasingCustomers++;
+            }
+            if (row.orders() >= 2) {
+                repeatCustomers++;
+            }
+            orders += row.orders();
+            netSpend = netSpend.add(row.totalSpend());
         }
-        return summaries;
-    }
-
-    private List<CustomerBehaviorRow> materializeRows(CustomerBehaviorQueryScope scope, CustomerBehaviorConfig config) {
-        return repository.findCustomerMetrics(scope).stream()
-                .map(record -> toRow(record, scope.toDate(), config))
-                .toList();
     }
 
     private CustomerBehaviorRow toRow(CustomerBehaviorMetricRecord record,
@@ -386,6 +424,42 @@ public class CustomerBehaviorService {
         );
     }
 
+    private CustomerBehaviorSearchCriteria searchCriteria(CustomerBehaviorFilter filter,
+                                                          CustomerBehaviorConfig config) {
+        int page = filter == null || filter.page() == null
+                ? DEFAULT_PAGE : Math.max(0, filter.page());
+        int pageSize = filter == null || filter.pageSize() == null
+                ? DEFAULT_PAGE_SIZE : Math.min(Math.max(1, filter.pageSize()), MAX_PAGE_SIZE);
+        int minimumOrders = filter == null || filter.minOrders() == null
+                ? 0 : Math.max(0, filter.minOrders());
+        String sortBy = filter == null || filter.sortBy() == null
+                ? "totalSpend" : filter.sortBy().trim();
+        CustomerBehaviorSearchCriteria.Sort sort = switch (sortBy) {
+            case "customer", "customerName" -> CustomerBehaviorSearchCriteria.Sort.CUSTOMER_NAME;
+            case "branch", "branchName" -> CustomerBehaviorSearchCriteria.Sort.BRANCH_NAME;
+            case "segment" -> CustomerBehaviorSearchCriteria.Sort.SEGMENT;
+            case "lastPurchase", "lastPurchaseAt" -> CustomerBehaviorSearchCriteria.Sort.LAST_PURCHASE;
+            case "daysInactive", "daysSinceLastPurchase" -> CustomerBehaviorSearchCriteria.Sort.DAYS_INACTIVE;
+            case "orders" -> CustomerBehaviorSearchCriteria.Sort.ORDERS;
+            case "aov", "averageOrderValue" -> CustomerBehaviorSearchCriteria.Sort.AVERAGE_ORDER_VALUE;
+            case "favoriteCategory" -> CustomerBehaviorSearchCriteria.Sort.FAVORITE_CATEGORY;
+            case "discountRatio" -> CustomerBehaviorSearchCriteria.Sort.DISCOUNT_RATIO;
+            case "returnRatio" -> CustomerBehaviorSearchCriteria.Sort.RETURN_RATIO;
+            default -> CustomerBehaviorSearchCriteria.Sort.TOTAL_SPEND;
+        };
+        String direction = filter == null || filter.sortDirection() == null
+                ? "desc" : filter.sortDirection().trim().toLowerCase(Locale.ROOT);
+        return new CustomerBehaviorSearchCriteria(
+                filter == null ? null : filter.segment(),
+                minimumOrders,
+                filter == null ? null : filter.search(),
+                page,
+                pageSize,
+                sort,
+                "asc".equals(direction),
+                config);
+    }
+
     private CustomerBehaviorQueryScope buildScope(CustomerBehaviorRequestContext requestContext,
                                                   CustomerBehaviorFilter filter,
                                                   CustomerBehaviorConfig config) {
@@ -408,60 +482,6 @@ public class CustomerBehaviorService {
                 Timestamp.valueOf(fromDate.atStartOfDay()),
                 Timestamp.valueOf(toDate.plusDays(1).atStartOfDay())
         );
-    }
-
-    private CustomerBehaviorPage<CustomerBehaviorRow> page(List<CustomerBehaviorRow> rows, CustomerBehaviorFilter filter) {
-        int page = filter == null || filter.page() == null ? DEFAULT_PAGE : Math.max(0, filter.page());
-        int pageSize = filter == null || filter.pageSize() == null ? DEFAULT_PAGE_SIZE : Math.min(Math.max(1, filter.pageSize()), MAX_PAGE_SIZE);
-        int from = Math.min(page * pageSize, rows.size());
-        int to = Math.min(from + pageSize, rows.size());
-        int totalPages = rows.isEmpty() ? 0 : (int) Math.ceil(rows.size() / (double) pageSize);
-        return new CustomerBehaviorPage<>(rows.subList(from, to), rows.size(), page, pageSize, totalPages);
-    }
-
-    private boolean matchesFilter(CustomerBehaviorRow row, CustomerBehaviorFilter filter) {
-        if (filter == null) {
-            return true;
-        }
-        if (filter.segment() != null && row.segment() != filter.segment() && !row.secondaryFlags().contains(filter.segment())) {
-            return false;
-        }
-        if (filter.minOrders() != null && filter.minOrders() > 0 && row.orders() < filter.minOrders()) {
-            return false;
-        }
-        String search = filter.search();
-        if (search == null || search.isBlank()) {
-            return true;
-        }
-        String normalized = search.toLowerCase(Locale.ROOT).trim();
-        return String.valueOf(row.customerId()).contains(normalized)
-                || row.customerName().toLowerCase(Locale.ROOT).contains(normalized)
-                || row.branchName().toLowerCase(Locale.ROOT).contains(normalized)
-                || row.favoriteProduct().toLowerCase(Locale.ROOT).contains(normalized)
-                || row.favoriteCategory().toLowerCase(Locale.ROOT).contains(normalized)
-                || row.maskedPhone().toLowerCase(Locale.ROOT).contains(normalized);
-    }
-
-    private Comparator<CustomerBehaviorRow> comparator(CustomerBehaviorFilter filter) {
-        String sortBy = filter == null || filter.sortBy() == null ? "totalSpend" : filter.sortBy().trim();
-        Comparator<CustomerBehaviorRow> comparator = switch (sortBy) {
-            case "customer", "customerName" -> Comparator.comparing(CustomerBehaviorRow::customerName, String.CASE_INSENSITIVE_ORDER);
-            case "branch", "branchName" -> Comparator.comparing(CustomerBehaviorRow::branchName, String.CASE_INSENSITIVE_ORDER);
-            case "segment" -> Comparator.comparing(row -> row.segment().name());
-            case "lastPurchase", "lastPurchaseAt" -> Comparator.comparing(CustomerBehaviorRow::lastPurchaseAt, Comparator.nullsLast(Comparator.naturalOrder()));
-            case "daysInactive", "daysSinceLastPurchase" -> Comparator.comparing(CustomerBehaviorRow::daysSinceLastPurchase, Comparator.nullsLast(Comparator.naturalOrder()));
-            case "orders" -> Comparator.comparingLong(CustomerBehaviorRow::orders);
-            case "aov", "averageOrderValue" -> Comparator.comparing(CustomerBehaviorRow::averageOrderValue);
-            case "favoriteCategory" -> Comparator.comparing(CustomerBehaviorRow::favoriteCategory, String.CASE_INSENSITIVE_ORDER);
-            case "discountRatio" -> Comparator.comparing(CustomerBehaviorRow::discountRatio);
-            case "returnRatio" -> Comparator.comparing(CustomerBehaviorRow::returnRatio);
-            default -> Comparator.comparing(CustomerBehaviorRow::totalSpend);
-        };
-        String direction = filter == null || filter.sortDirection() == null ? "desc" : filter.sortDirection().trim().toLowerCase(Locale.ROOT);
-        if ("asc".equals(direction)) {
-            return comparator.thenComparingLong(CustomerBehaviorRow::customerId);
-        }
-        return comparator.reversed().thenComparingLong(CustomerBehaviorRow::customerId);
     }
 
     private BigDecimal averageCadence(LocalDateTime firstPurchaseAt, LocalDateTime lastPurchaseAt, long historicalOrderCount) {

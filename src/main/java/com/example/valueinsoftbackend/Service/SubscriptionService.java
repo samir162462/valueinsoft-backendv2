@@ -39,6 +39,13 @@ import java.util.Map;
 @Slf4j
 public class SubscriptionService {
 
+    public record BranchBillingProvisioning(
+            long branchSubscriptionId,
+            boolean paymentRequired,
+            String status
+    ) {
+    }
+
     private final DbModernSubscription dbModernSubscription;
     private final DbBillingWriteModels dbBillingWriteModels;
     private final DbCompany dbCompany;
@@ -52,6 +59,7 @@ public class SubscriptionService {
     private final PaymentProviderResolver paymentProviderResolver;
     private final BillingInvoicePaymentService billingInvoicePaymentService;
     private final BillingProperties billingProperties;
+    private final BusinessPackageCatalogService businessPackageCatalogService;
 
     public SubscriptionService(DbModernSubscription dbModernSubscription,
                                DbBillingWriteModels dbBillingWriteModels,
@@ -65,7 +73,8 @@ public class SubscriptionService {
                                BillingEntitlementService billingEntitlementService,
                                PaymentProviderResolver paymentProviderResolver,
                                BillingInvoicePaymentService billingInvoicePaymentService,
-                               BillingProperties billingProperties) {
+                               BillingProperties billingProperties,
+                               BusinessPackageCatalogService businessPackageCatalogService) {
         this.dbModernSubscription = dbModernSubscription;
         this.dbBillingWriteModels = dbBillingWriteModels;
         this.dbCompany = dbCompany;
@@ -79,6 +88,7 @@ public class SubscriptionService {
         this.paymentProviderResolver = paymentProviderResolver;
         this.billingInvoicePaymentService = billingInvoicePaymentService;
         this.billingProperties = billingProperties;
+        this.businessPackageCatalogService = businessPackageCatalogService;
     }
 
     private int paymentGraceDays() {
@@ -153,6 +163,14 @@ public class SubscriptionService {
         Integer branchId = dbModernSubscription.getBranchIdByExternalOrderId(paymentProvider.getProviderCode(), externalOrderId);
         if (branchId != null) {
             billingEntitlementService.recordActivated(branchId, externalOrderId);
+            Map<String, Object> activeState = dbModernSubscription.getBranchActiveState(branchId, paymentGraceDays());
+            if (activeState != null && Boolean.TRUE.equals(activeState.get("active"))) {
+                Branch branch = dbBranch.getBranchById(branchId);
+                businessPackageCatalogService.completeTenantOnboardingAfterBilling(
+                        branch.getBranchOfCompanyId(),
+                        branchId
+                );
+            }
         }
         log.info("Marked modern branch subscription as paid for provider order {}", orderId);
     }
@@ -188,11 +206,23 @@ public class SubscriptionService {
         return billingInvoicePaymentService.initiatePayment(candidate.getBillingInvoiceId(), request, actorUserName);
     }
 
+    @Transactional
+    public BranchBillingProvisioning ensurePendingBranchSubscription(int branchId, String actorUserName) {
+        TenantSqlIdentifiers.requirePositive(branchId, "branchId");
+        Map<String, Object> state = dbModernSubscription.getBranchActiveState(branchId, paymentGraceDays());
+        if (state != null && Boolean.TRUE.equals(state.get("active"))) {
+            return new BranchBillingProvisioning(0L, false, "active");
+        }
+
+        long branchSubscriptionId = createDefaultPayableBranchSubscription(branchId, actorUserName);
+        return new BranchBillingProvisioning(branchSubscriptionId, true, "pending_payment");
+    }
+
     private BranchBillingCheckoutCandidate requireBranchCheckoutCandidate(int branchId) {
         TenantSqlIdentifiers.requirePositive(branchId, "branchId");
         BranchBillingCheckoutCandidate candidate = dbBillingWriteModels.findBranchCheckoutCandidate(branchId);
         if (candidate == null && shouldCreateCheckoutRecoverySubscription(branchId)) {
-            createDefaultPayableBranchSubscription(branchId);
+            createDefaultPayableBranchSubscription(branchId, "System");
             candidate = dbBillingWriteModels.findBranchCheckoutCandidate(branchId);
         }
         if (candidate == null) {
@@ -228,7 +258,7 @@ public class SubscriptionService {
         return branchActiveState == null || !Boolean.TRUE.equals(branchActiveState.get("active"));
     }
 
-    private long createDefaultPayableBranchSubscription(int branchId) {
+    private long createDefaultPayableBranchSubscription(int branchId, String actorUserName) {
         Branch branch = dbBranch.getBranchById(branchId);
         Company company = requireCompany(branch.getBranchOfCompanyId());
         long billingAccountId = billingAccountService.ensureBillingAccount(company);
@@ -236,7 +266,7 @@ public class SubscriptionService {
         LocalDate startDate = LocalDate.now();
         LocalDate endDate = startDate.plusDays(30);
 
-        long branchSubscriptionId = dbModernSubscription.createBranchSubscription(
+        DbModernSubscription.PendingSubscription pendingSubscription = dbModernSubscription.ensurePendingBranchSubscription(
                 billingAccountId,
                 company.getCompanyId(),
                 branchId,
@@ -244,8 +274,9 @@ public class SubscriptionService {
                 amountToPay,
                 Date.valueOf(startDate),
                 Date.valueOf(endDate),
-                "System"
+                actorUserName
         );
+        long branchSubscriptionId = pendingSubscription.branchSubscriptionId();
         long invoiceId = invoiceService.ensureBranchSubscriptionInvoice(
                 billingAccountId,
                 branchSubscriptionId,
@@ -254,10 +285,12 @@ public class SubscriptionService {
                 BigDecimal.ZERO,
                 "Branch subscription for " + branch.getBranchName()
         );
-        billingEntitlementService.recordPendingPayment(branchId, branchSubscriptionId, invoiceId);
+        if (pendingSubscription.created()) {
+            billingEntitlementService.recordPendingPayment(branchId, branchSubscriptionId, invoiceId);
+        }
 
         log.info(
-                "Created default payable branch subscription {} for branch {} during checkout recovery",
+                "Ensured default payable branch subscription {} for branch {}",
                 branchSubscriptionId,
                 branchId
         );

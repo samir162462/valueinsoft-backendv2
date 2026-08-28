@@ -11,12 +11,14 @@ import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 @Service
 @Slf4j
 public class ClientService {
 
+    private static final int MAX_CLIENT_LOOKUP_ROWS = 50;
     private final DbClient dbClient;
 
     public ClientService(DbClient dbClient) {
@@ -24,18 +26,38 @@ public class ClientService {
     }
 
     public ResponseEntity<ArrayList<Client>> getClientByPhone(int companyId, String phone, int branchId) {
+        return getClientByPhone(companyId, phone, branchId == 0 ? null : List.of(branchId));
+    }
+
+    public ResponseEntity<ArrayList<Client>> getClientByPhone(
+            int companyId, String phone, List<Integer> branchIds) {
         TenantSqlIdentifiers.requirePositive(companyId, "companyId");
-        return dbClient.getClientByPhoneNumberOrName(companyId, phone, null, null, null, branchId);
+        return dbClient.getClientByPhoneNumberOrName(
+                companyId, phone.trim(), null, null, null, branchIds, MAX_CLIENT_LOOKUP_ROWS);
     }
 
     public ArrayList<Client> getLatestClients(int companyId, int max, int branchId) {
+        return getLatestClients(companyId, max, branchId == 0 ? null : List.of(branchId));
+    }
+
+    public ArrayList<Client> getLatestClients(int companyId, int max, List<Integer> branchIds) {
         TenantSqlIdentifiers.requirePositive(companyId, "companyId");
-        return dbClient.getLatestClients(companyId, max, branchId);
+        return dbClient.getLatestClients(companyId, Math.min(max, MAX_CLIENT_LOOKUP_ROWS), branchIds);
     }
 
     public ResponseEntity<ArrayList<Client>> getClientsByName(int companyId, String name, int branchId) {
+        return getClientsByName(companyId, name, branchId == 0 ? null : List.of(branchId));
+    }
+
+    public ResponseEntity<ArrayList<Client>> getClientsByName(
+            int companyId, String name, List<Integer> branchIds) {
         TenantSqlIdentifiers.requirePositive(companyId, "companyId");
-        return dbClient.getClientByPhoneNumberOrName(companyId, null, name, null, null, branchId);
+        String normalizedName = name == null ? "" : name.trim();
+        if (normalizedName.length() < 2) {
+            return ResponseEntity.ok(new ArrayList<>());
+        }
+        return dbClient.getClientByPhoneNumberOrName(
+                companyId, null, normalizedName, null, null, branchIds, MAX_CLIENT_LOOKUP_ROWS);
     }
 
     public Client getClientById(int companyId, int branchId, int clientId) {

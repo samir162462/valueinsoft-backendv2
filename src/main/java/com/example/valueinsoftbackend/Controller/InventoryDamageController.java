@@ -5,6 +5,8 @@ import com.example.valueinsoftbackend.Model.Request.Inventory.InventoryDamageRev
 import com.example.valueinsoftbackend.Model.Response.Inventory.InventoryDamageResponse;
 import com.example.valueinsoftbackend.Service.inventory.InventoryDamageService;
 import com.example.valueinsoftbackend.Service.security.AuthorizationService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Positive;
 import org.springframework.http.HttpStatus;
@@ -20,7 +22,8 @@ import java.security.Principal;
 
 @RestController
 @Validated
-@RequestMapping("/api/inventory/damages")
+@RequestMapping({"/api/inventory/damages", "/api/v2/inventory/damages"})
+@Tag(name = "Inventory API v2", description = "Idempotent damage and reversal commands")
 public class InventoryDamageController {
 
     private final InventoryDamageService damageService;
@@ -33,6 +36,7 @@ public class InventoryDamageController {
     }
 
     @PostMapping
+    @Operation(summary = "Record damaged inventory")
     public ResponseEntity<InventoryDamageResponse> create(
             @Valid @RequestBody InventoryDamageRequest request,
             Principal principal) {
@@ -43,6 +47,7 @@ public class InventoryDamageController {
     }
 
     @PostMapping("/{damageId}/reversal")
+    @Operation(summary = "Reverse a completed damage record")
     public ResponseEntity<InventoryDamageResponse> reverse(
             @PathVariable @Positive long damageId,
             @Valid @RequestBody InventoryDamageReversalRequest request,

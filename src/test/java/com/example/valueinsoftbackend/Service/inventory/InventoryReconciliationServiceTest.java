@@ -2,6 +2,7 @@ package com.example.valueinsoftbackend.Service.inventory;
 
 import com.example.valueinsoftbackend.DatabaseRequests.InventoryReconciliation.DbInventoryReconciliationReadModels;
 import com.example.valueinsoftbackend.Model.Inventory.InventoryReconciliationSnapshot;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -16,11 +17,18 @@ import static org.mockito.Mockito.when;
 
 class InventoryReconciliationServiceTest {
 
+    private InventoryReconciliationService createService(DbInventoryReconciliationReadModels readModels) {
+        return new InventoryReconciliationService(
+                readModels,
+                new InventoryObservabilityMetrics(new SimpleMeterRegistry())
+        );
+    }
+
     @Test
     void schemaDriftStopsBeforeTenantQueries() {
         DbInventoryReconciliationReadModels readModels = mock(DbInventoryReconciliationReadModels.class);
         when(readModels.missingObjects(10)).thenReturn(List.of("inventory_stock_movement"));
-        InventoryReconciliationService service = new InventoryReconciliationService(readModels);
+        InventoryReconciliationService service = createService(readModels);
 
         InventoryReconciliationSnapshot snapshot = service.snapshot(10, 20, 100);
 
@@ -35,7 +43,7 @@ class InventoryReconciliationServiceTest {
         DbInventoryReconciliationReadModels readModels = mock(DbInventoryReconciliationReadModels.class);
         when(readModels.missingObjects(10)).thenReturn(List.of());
         when(readModels.summary(10, 20)).thenReturn(new InventoryReconciliationSnapshot.Summary(12, 0, 0, 0, 0));
-        InventoryReconciliationService service = new InventoryReconciliationService(readModels);
+        InventoryReconciliationService service = createService(readModels);
 
         InventoryReconciliationSnapshot snapshot = service.snapshot(10, 20, 100);
 
@@ -53,7 +61,7 @@ class InventoryReconciliationServiceTest {
                 mock(InventoryReconciliationSnapshot.Row.class),
                 mock(InventoryReconciliationSnapshot.Row.class)
         ));
-        InventoryReconciliationService service = new InventoryReconciliationService(readModels);
+        InventoryReconciliationService service = createService(readModels);
 
         InventoryReconciliationSnapshot snapshot = service.snapshot(10, 20, 2);
 

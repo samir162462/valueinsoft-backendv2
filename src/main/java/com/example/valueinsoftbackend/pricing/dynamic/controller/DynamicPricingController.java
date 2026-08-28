@@ -56,7 +56,7 @@ import java.security.Principal;
 
 @RestController
 @Validated
-@RequestMapping("/api/inventory/pricing")
+@RequestMapping({"/api/inventory/pricing", "/api/v2/inventory/pricing"})
 public class DynamicPricingController {
 
     private final DynamicPricingPolicyService policyService;

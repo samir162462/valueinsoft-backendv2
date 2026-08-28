@@ -13,6 +13,7 @@ import java.time.ZoneOffset;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * P1-5 unit tests for {@link LoginAttemptService}: lockout after threshold, reset on success,
@@ -108,6 +109,18 @@ class LoginAttemptServiceTest {
             service.recordFailure(USER, IP);
         }
         assertDoesNotThrow(() -> service.assertNotLocked(USER, IP));
+    }
+
+    @Test
+    void millionUniqueFailuresNeverExceedBoundedKeyCapacity() {
+        LoginAttemptService service = newService(true);
+
+        for (int index = 0; index < 1_000_000; index++) {
+            service.recordFailure("rotating-user-" + index, IP);
+        }
+
+        assertTrue(service.trackedKeyCount() <= 50_000,
+                () -> "tracked keys exceeded limit: " + service.trackedKeyCount());
     }
 
     private static final class TestClock extends Clock {

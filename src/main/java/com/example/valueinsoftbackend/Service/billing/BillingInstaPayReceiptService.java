@@ -21,8 +21,8 @@ import org.springframework.web.multipart.MultipartFile;
 import javax.imageio.ImageIO;
 import javax.imageio.ImageReader;
 import javax.imageio.stream.ImageInputStream;
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.security.MessageDigest;
@@ -99,7 +99,7 @@ public class BillingInstaPayReceiptService {
         String safeIdempotencyKey = requiredText(idempotencyKey, 128,
                 "BILLING_IDEMPOTENCY_KEY_REQUIRED", "idempotencyKey is required");
         ValidatedFile safeFile = validateFile(file);
-        String fileHash = sha256(safeFile.bytes());
+        String fileHash = sha256(file);
         ReceiptSnapshot existing = receipts.findByIdempotencyKey(companyId, safeIdempotencyKey);
         if (existing != null) {
             if (existing.branchId() != branchId
@@ -179,14 +179,19 @@ public class BillingInstaPayReceiptService {
                 fileKey,
                 safeFile.fileName(),
                 safeFile.contentType(),
-                safeFile.bytes().length,
+                file.getSize(),
                 fileHash,
                 safeIdempotencyKey,
                 safeNote,
                 authenticatedName
         ));
 
-        storageService.uploadFile(fileKey, safeFile.bytes(), safeFile.contentType());
+        try (InputStream input = file.getInputStream()) {
+            storageService.uploadFile(fileKey, input, file.getSize(), safeFile.contentType());
+        } catch (IOException error) {
+            throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "BILLING_INSTAPAY_RECEIPT_STORAGE_FAILED",
+                    "Could not store the receipt screenshot");
+        }
         metrics.receiptSubmitted(created.ocrStatus(), false);
         return response(created, false);
     }
@@ -220,32 +225,37 @@ public class BillingInstaPayReceiptService {
                     "Receipt screenshot cannot exceed 5MB");
         }
         try {
-            byte[] bytes = file.getBytes();
-            DetectedImage image = detectImage(bytes);
-            validateImageDimensions(bytes);
+            DetectedImage image = detectImage(file);
+            validateImageDimensions(file);
             String fileName = safeFileName(file.getOriginalFilename(), image.extension());
-            return new ValidatedFile(bytes, image.contentType(), image.extension(), fileName);
+            return new ValidatedFile(image.contentType(), image.extension(), fileName);
         } catch (IOException error) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "BILLING_INSTAPAY_RECEIPT_READ_FAILED",
                     "Could not read the receipt screenshot");
         }
     }
 
-    private DetectedImage detectImage(byte[] bytes) {
-        if (bytes.length >= 8
+    private DetectedImage detectImage(MultipartFile file) throws IOException {
+        byte[] bytes = new byte[8];
+        int length;
+        try (InputStream input = file.getInputStream()) {
+            length = input.readNBytes(bytes, 0, bytes.length);
+        }
+        if (length >= 8
                 && (bytes[0] & 0xff) == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4e && bytes[3] == 0x47
                 && bytes[4] == 0x0d && bytes[5] == 0x0a && bytes[6] == 0x1a && bytes[7] == 0x0a) {
             return new DetectedImage("image/png", "png");
         }
-        if (bytes.length >= 3 && (bytes[0] & 0xff) == 0xff && (bytes[1] & 0xff) == 0xd8 && (bytes[2] & 0xff) == 0xff) {
+        if (length >= 3 && (bytes[0] & 0xff) == 0xff && (bytes[1] & 0xff) == 0xd8 && (bytes[2] & 0xff) == 0xff) {
             return new DetectedImage("image/jpeg", "jpg");
         }
         throw new ApiException(HttpStatus.BAD_REQUEST, "BILLING_INSTAPAY_RECEIPT_TYPE_INVALID",
                 "Only genuine PNG or JPEG screenshots are allowed");
     }
 
-    private void validateImageDimensions(byte[] bytes) {
-        try (ImageInputStream input = ImageIO.createImageInputStream(new ByteArrayInputStream(bytes))) {
+    private void validateImageDimensions(MultipartFile file) {
+        try (InputStream source = file.getInputStream();
+             ImageInputStream input = ImageIO.createImageInputStream(source)) {
             if (input == null) throw invalidImage();
             Iterator<ImageReader> readers = ImageIO.getImageReaders(input);
             if (!readers.hasNext()) throw invalidImage();
@@ -280,11 +290,22 @@ public class BillingInstaPayReceiptService {
         return name.length() > 255 ? name.substring(name.length() - 255) : name;
     }
 
-    private String sha256(byte[] bytes) {
-        try {
-            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+    private String sha256(MultipartFile file) {
+        try (InputStream input = file.getInputStream()) {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            byte[] buffer = new byte[8192];
+            int read;
+            while ((read = input.read(buffer)) >= 0) {
+                if (read > 0) {
+                    digest.update(buffer, 0, read);
+                }
+            }
+            return HexFormat.of().formatHex(digest.digest());
         } catch (NoSuchAlgorithmException impossible) {
             throw new IllegalStateException("SHA-256 is unavailable", impossible);
+        } catch (IOException error) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "BILLING_INSTAPAY_RECEIPT_READ_FAILED",
+                    "Could not read the receipt screenshot");
         }
     }
 
@@ -336,6 +357,6 @@ public class BillingInstaPayReceiptService {
     private record DetectedImage(String contentType, String extension) {
     }
 
-    private record ValidatedFile(byte[] bytes, String contentType, String extension, String fileName) {
+    private record ValidatedFile(String contentType, String extension, String fileName) {
     }
 }

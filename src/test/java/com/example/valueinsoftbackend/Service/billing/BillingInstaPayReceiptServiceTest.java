@@ -21,6 +21,7 @@ import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.math.BigDecimal;
 import java.time.Instant;
 
@@ -113,7 +114,7 @@ class BillingInstaPayReceiptServiceTest {
                 eq("PENDING_RECONCILIATION"), eq(new BigDecimal("1250.00")), eq("EGP"),
                 eq("IPN-123"), anyString(), eq("{}"), anyString()
         );
-        verify(storageService).uploadFile(anyString(), any(byte[].class), eq("image/png"));
+        verify(storageService).uploadFile(anyString(), any(InputStream.class), anyLong(), eq("image/png"));
     }
 
     @Test
@@ -160,7 +161,7 @@ class BillingInstaPayReceiptServiceTest {
                 anyLong(), anyString(), anyString(), anyString(), any(), any(), any(), any(),
                 anyString(), anyString(), anyString()
         );
-        verify(storageService, never()).uploadFile(anyString(), any(byte[].class), anyString());
+        verify(storageService, never()).uploadFile(anyString(), any(InputStream.class), anyLong(), anyString());
     }
 
     @Test
@@ -187,7 +188,7 @@ class BillingInstaPayReceiptServiceTest {
                 anyLong(), anyString(), anyString(), anyString(), any(), any(), any(), any(),
                 anyString(), anyString(), anyString()
         );
-        verify(storageService, never()).uploadFile(anyString(), any(byte[].class), anyString());
+        verify(storageService, never()).uploadFile(anyString(), any(InputStream.class), anyLong(), anyString());
     }
 
     private MockMultipartFile pngReceipt() throws IOException {

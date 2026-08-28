@@ -4,6 +4,9 @@ import com.example.valueinsoftbackend.Model.InventoryAudit.InventoryAuditPageRes
 import com.example.valueinsoftbackend.Model.InventoryAudit.InventoryAuditAiAnalysisResponse;
 import com.example.valueinsoftbackend.Model.Request.InventoryAudit.InventoryAuditSearchRequest;
 import com.example.valueinsoftbackend.Service.inventory.InventoryAuditService;
+import com.example.valueinsoftbackend.Service.operations.HeavyOperationAdmissionController;
+import com.example.valueinsoftbackend.Service.operations.HeavyOperationAdmissionController.Operation;
+import com.example.valueinsoftbackend.Service.security.AuthorizationService;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -21,13 +24,19 @@ import java.time.format.DateTimeFormatter;
 
 @RestController
 @Validated
-@RequestMapping("/api/inventory/audit")
+@RequestMapping({"/api/inventory/audit", "/api/v2/inventory/audit"})
 public class InventoryAuditController {
 
     private final InventoryAuditService inventoryAuditService;
+    private final AuthorizationService authorizationService;
+    private final HeavyOperationAdmissionController heavyOperations;
 
-    public InventoryAuditController(InventoryAuditService inventoryAuditService) {
+    public InventoryAuditController(InventoryAuditService inventoryAuditService,
+                                    AuthorizationService authorizationService,
+                                    HeavyOperationAdmissionController heavyOperations) {
         this.inventoryAuditService = inventoryAuditService;
+        this.authorizationService = authorizationService;
+        this.heavyOperations = heavyOperations;
     }
 
     @PostMapping("/search")
@@ -46,7 +55,9 @@ public class InventoryAuditController {
     public ResponseEntity<StreamingResponseBody> exportExcel(Principal principal,
                                                              @Valid @RequestBody InventoryAuditSearchRequest request) {
         String fileName = buildFileName("inventory-audit", request, "xlsx");
-        StreamingResponseBody body = outputStream -> inventoryAuditService.writeExcel(principal.getName(), request, outputStream);
+        authorizeExport(principal, request);
+        StreamingResponseBody body = heavyOperations.stream(request.getCompanyId(), Operation.XLSX,
+                outputStream -> inventoryAuditService.writeExcel(principal.getName(), request, outputStream));
 
         return ResponseEntity.ok()
                 .contentType(MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
@@ -58,12 +69,21 @@ public class InventoryAuditController {
     public ResponseEntity<StreamingResponseBody> exportPdf(Principal principal,
                                                            @Valid @RequestBody InventoryAuditSearchRequest request) {
         String fileName = buildFileName("inventory-audit", request, "pdf");
-        StreamingResponseBody body = outputStream -> inventoryAuditService.writePdf(principal.getName(), request, outputStream);
+        authorizeExport(principal, request);
+        StreamingResponseBody body = heavyOperations.stream(request.getCompanyId(), Operation.PDF,
+                outputStream -> inventoryAuditService.writePdf(principal.getName(), request, outputStream));
 
         return ResponseEntity.ok()
                 .contentType(MediaType.APPLICATION_PDF)
                 .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment().filename(fileName).build().toString())
                 .body(body);
+    }
+
+    private void authorizeExport(Principal principal, InventoryAuditSearchRequest request) {
+        authorizationService.assertAuthenticatedCapability(principal.getName(), request.getCompanyId(),
+                request.getBranchId(), "inventory.item.read");
+        authorizationService.assertAuthenticatedCapability(principal.getName(), request.getCompanyId(),
+                request.getBranchId(), "inventory.pricing.cost.read");
     }
 
     private String buildFileName(String prefix, InventoryAuditSearchRequest request, String extension) {

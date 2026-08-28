@@ -1,5 +1,6 @@
 package com.example.valueinsoftbackend.notification.stream;
 
+import com.example.valueinsoftbackend.notification.config.ResilientRedisMessageListenerContainer;
 import com.example.valueinsoftbackend.notification.model.NotificationFeedItem;
 import com.example.valueinsoftbackend.notification.repository.DbNotificationFeed;
 import com.example.valueinsoftbackend.notification.service.NotificationSummaryService;
@@ -38,7 +39,8 @@ public class NotificationStreamRedisConfig {
             DbNotificationFeed feed,
             NotificationSummaryService summaries) {
 
-        RedisMessageListenerContainer container = new RedisMessageListenerContainer();
+        RedisMessageListenerContainer container =
+                new ResilientRedisMessageListenerContainer("Notification stream");
         container.setConnectionFactory(connectionFactory);
 
         container.addMessageListener((message, pattern) -> {

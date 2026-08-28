@@ -1,6 +1,7 @@
 package com.example.valueinsoftbackend.DatabaseRequests.DbPOS;
 
 import com.example.valueinsoftbackend.ExceptionPack.ApiException;
+import com.example.valueinsoftbackend.Model.Response.ShiftBranchSummaryResponse;
 import com.example.valueinsoftbackend.Model.Shift.Shift;
 import com.example.valueinsoftbackend.Model.Shift.ShiftPeriod;
 import com.example.valueinsoftbackend.util.TenantSqlIdentifiers;
@@ -141,9 +142,58 @@ public class DbPosShiftPeriod {
     public ArrayList<Shift> getBranchShifts(int companyId, int branchId) {
         String sql = "SELECT " + ALL_SHIFT_COLUMNS + " FROM " +
                 TenantSqlIdentifiers.shiftPeriodTable(companyId) +
-                " WHERE \"branchId\" = ? ORDER BY \"PosSOID\" DESC";
+                " WHERE \"branchId\" = ? ORDER BY \"PosSOID\" DESC LIMIT 200";
 
         return new ArrayList<>(jdbcTemplate.query(sql, SHIFT_ROW_MAPPER, branchId));
+    }
+
+    public List<Shift> findBranchShiftsPage(int companyId,
+                                            int branchId,
+                                            Integer beforeShiftId,
+                                            int limit) {
+        TenantSqlIdentifiers.requirePositive(companyId, "companyId");
+        TenantSqlIdentifiers.requirePositive(branchId, "branchId");
+        int boundedLimit = Math.max(1, Math.min(limit, 201));
+        String quote = Character.toString(34);
+        String sql = "SELECT " + ALL_SHIFT_COLUMNS + " FROM "
+                + TenantSqlIdentifiers.shiftPeriodTable(companyId)
+                + " WHERE " + quote + "branchId" + quote + " = ?";
+        if (beforeShiftId != null) {
+            TenantSqlIdentifiers.requirePositive(beforeShiftId, "beforeShiftId");
+            sql += " AND " + quote + "PosSOID" + quote + " < ? ORDER BY "
+                    + quote + "PosSOID" + quote + " DESC LIMIT ?";
+            return jdbcTemplate.query(
+                    sql, SHIFT_ROW_MAPPER, branchId, beforeShiftId, boundedLimit);
+        }
+        sql += " ORDER BY " + quote + "PosSOID" + quote + " DESC LIMIT ?";
+        return jdbcTemplate.query(sql, SHIFT_ROW_MAPPER, branchId, boundedLimit);
+    }
+
+    public List<Shift> findBranchShiftById(int companyId, int branchId, int shiftId) {
+        TenantSqlIdentifiers.requirePositive(companyId, "companyId");
+        TenantSqlIdentifiers.requirePositive(branchId, "branchId");
+        TenantSqlIdentifiers.requirePositive(shiftId, "shiftId");
+        String sql = "SELECT " + ALL_SHIFT_COLUMNS + " FROM "
+                + TenantSqlIdentifiers.shiftPeriodTable(companyId)
+                + " WHERE \"branchId\" = ? AND \"PosSOID\" = ? LIMIT 1";
+        return jdbcTemplate.query(sql, SHIFT_ROW_MAPPER, branchId, shiftId);
+    }
+
+    public ShiftBranchSummaryResponse summarizeBranchShifts(int companyId, int branchId) {
+        TenantSqlIdentifiers.requirePositive(companyId, "companyId");
+        TenantSqlIdentifiers.requirePositive(branchId, "branchId");
+        String sql = "SELECT COUNT(*) AS total_count, "
+                + "COUNT(*) FILTER (WHERE status = ''OPEN'') AS open_count, "
+                + "COUNT(*) FILTER (WHERE status IN (''CLOSED'', ''FORCE_CLOSED'')) AS closed_count, "
+                + "COALESCE(SUM(net_sales), 0) AS net_sales FROM "
+                + TenantSqlIdentifiers.shiftPeriodTable(companyId)
+                + " WHERE \"branchId\" = ?";
+        return jdbcTemplate.queryForObject(sql, (rs, rowNum) -> new ShiftBranchSummaryResponse(
+                rs.getLong("total_count"),
+                rs.getLong("open_count"),
+                rs.getLong("closed_count"),
+                rs.getBigDecimal("net_sales")
+        ), branchId);
     }
 
     // ═══════════════════════════════════════════════════
@@ -350,7 +400,7 @@ public class DbPosShiftPeriod {
     public ArrayList<ShiftPeriod> getBranchShiftsLegacy(int companyId, int branchId) {
         String sql = "SELECT \"PosSOID\", \"ShiftStartTime\", \"ShiftEndTime\" FROM " +
                 TenantSqlIdentifiers.shiftPeriodTable(companyId) +
-                " WHERE \"branchId\" = ? ORDER BY \"PosSOID\" DESC";
+                " WHERE \"branchId\" = ? ORDER BY \"PosSOID\" DESC LIMIT 200";
 
         return new ArrayList<>(jdbcTemplate.query(sql, (rs, rowNum) -> new ShiftPeriod(
                 rs.getInt("PosSOID"),

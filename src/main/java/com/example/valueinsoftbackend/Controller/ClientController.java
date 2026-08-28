@@ -1,6 +1,10 @@
 package com.example.valueinsoftbackend.Controller;
 
+import com.example.valueinsoftbackend.DatabaseRequests.DbCompany;
+import com.example.valueinsoftbackend.ExceptionPack.ApiException;
+import com.example.valueinsoftbackend.Model.Branch;
 import com.example.valueinsoftbackend.Model.Client;
+import com.example.valueinsoftbackend.Model.Company;
 import com.example.valueinsoftbackend.Model.Request.CreateClientRequest;
 import com.example.valueinsoftbackend.Service.security.AuthorizationService;
 import com.example.valueinsoftbackend.Service.client.ClientService;
@@ -15,6 +19,7 @@ import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.PositiveOrZero;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 @RestController
@@ -23,10 +28,14 @@ import java.util.Map;
 public class ClientController {
 
     private final ClientService clientService;
+    private final DbCompany dbCompany;
     private final AuthorizationService authorizationService;
 
-    public ClientController(ClientService clientService, AuthorizationService authorizationService) {
+    public ClientController(ClientService clientService,
+                            DbCompany dbCompany,
+                            AuthorizationService authorizationService) {
         this.clientService = clientService;
+        this.dbCompany = dbCompany;
         this.authorizationService = authorizationService;
     }
 
@@ -37,13 +46,10 @@ public class ClientController {
             @PathVariable("bid") @PositiveOrZero int bid,
             Principal principal
     ) {
-        authorizationService.assertAuthenticatedCapability(
-                principal.getName(),
-                companyId,
-                bid > 0 ? bid : null,
-                "clients.account.read"
-        );
-        return clientService.getClientByPhone(companyId, phone, bid);
+        List<Integer> readableBranchIds = resolveReadableBranchIds(principal.getName(), companyId, bid);
+        ResponseEntity<ArrayList<Client>> response =
+                clientService.getClientByPhone(companyId, phone, readableBranchIds);
+        return ResponseEntity.ok(response.getBody() == null ? new ArrayList<>() : response.getBody());
     }
 
     @GetMapping(path = "/{companyId}/getLatestClients/{max}/{bid}")
@@ -53,13 +59,8 @@ public class ClientController {
             @PathVariable("bid") @PositiveOrZero int bid,
             Principal principal
     ) {
-        authorizationService.assertAuthenticatedCapability(
-                principal.getName(),
-                companyId,
-                bid > 0 ? bid : null,
-                "clients.account.read"
-        );
-        return clientService.getLatestClients(companyId, max, bid);
+        List<Integer> readableBranchIds = resolveReadableBranchIds(principal.getName(), companyId, bid);
+        return clientService.getLatestClients(companyId, max, readableBranchIds);
     }
 
     @GetMapping(path = "/{companyId}/getClientsByName/{name}/{bid}")
@@ -69,13 +70,10 @@ public class ClientController {
             @PathVariable("bid") @PositiveOrZero int bid,
             Principal principal
     ) {
-        authorizationService.assertAuthenticatedCapability(
-                principal.getName(),
-                companyId,
-                bid > 0 ? bid : null,
-                "clients.account.read"
-        );
-        return clientService.getClientsByName(companyId, name, bid);
+        List<Integer> readableBranchIds = resolveReadableBranchIds(principal.getName(), companyId, bid);
+        ResponseEntity<ArrayList<Client>> response =
+                clientService.getClientsByName(companyId, name, readableBranchIds);
+        return ResponseEntity.ok(response.getBody() == null ? new ArrayList<>() : response.getBody());
     }
 
     @GetMapping(path = "/{companyId}/getClientsById/{cid}/{bid}")
@@ -85,13 +83,13 @@ public class ClientController {
             @PathVariable("bid") @PositiveOrZero int bid,
             Principal principal
     ) {
-        authorizationService.assertAuthenticatedCapability(
-                principal.getName(),
-                companyId,
-                bid > 0 ? bid : null,
-                "clients.account.read"
-        );
-        return clientService.getClientById(companyId, bid, clientId);
+        for (int readableBranchId : resolveReadableBranchIds(principal.getName(), companyId, bid)) {
+            Client client = clientService.getClientById(companyId, readableBranchId, clientId);
+            if (client != null) {
+                return client;
+            }
+        }
+        return null;
     }
 
     @GetMapping(path = "/{companyId}/{bid}/getCurrentYearClients")
@@ -138,5 +136,47 @@ public class ClientController {
                 "clients.account.create"
         );
         return ResponseEntity.status(HttpStatus.ACCEPTED).body(clientService.addClient(companyId, body));
+    }
+
+    private List<Integer> resolveReadableBranchIds(String authenticatedName, int companyId, int requestedBranchId) {
+        Company company = dbCompany.getCompanyById(companyId);
+        if (company == null) {
+            throw new ApiException(HttpStatus.NOT_FOUND, "TENANT_NOT_FOUND", "Tenant company not found");
+        }
+
+        ArrayList<Branch> companyBranches = company.getBranchList();
+        List<Branch> candidates = companyBranches == null ? List.of() : companyBranches.stream()
+                .filter(branch -> requestedBranchId == 0 || branch.getBranchID() == requestedBranchId)
+                .toList();
+
+        if (requestedBranchId > 0 && candidates.isEmpty()) {
+            throw new ApiException(
+                    HttpStatus.FORBIDDEN,
+                    "BRANCH_ACCESS_DENIED",
+                    "Branch does not belong to the requested tenant"
+            );
+        }
+
+        List<Integer> readableBranchIds = new ArrayList<>();
+        for (Branch branch : candidates) {
+            if (authorizationService.hasAuthenticatedCapability(
+                    authenticatedName,
+                    companyId,
+                    branch.getBranchID(),
+                    "clients.account.read"
+            )) {
+                readableBranchIds.add(branch.getBranchID());
+            }
+        }
+
+        if (readableBranchIds.isEmpty()) {
+            throw new ApiException(
+                    HttpStatus.FORBIDDEN,
+                    "CAPABILITY_DENIED",
+                    "Missing required capability: clients.account.read"
+            );
+        }
+
+        return List.copyOf(readableBranchIds);
     }
 }

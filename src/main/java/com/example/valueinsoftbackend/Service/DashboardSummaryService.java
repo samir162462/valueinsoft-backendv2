@@ -9,11 +9,13 @@ import com.example.valueinsoftbackend.Model.Request.DashboardSummaryRequest;
 import com.example.valueinsoftbackend.Model.Response.CompanyDashboardSummaryResponse;
 import com.example.valueinsoftbackend.Model.Response.DashboardSummaryResponse;
 import com.example.valueinsoftbackend.Config.CacheConfig;
+import com.example.valueinsoftbackend.Service.dashboard.DashboardExecutionCoordinator;
+import com.example.valueinsoftbackend.Service.dashboard.DashboardExecutionCoordinator.DashboardTask;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
-import jakarta.annotation.PreDestroy;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
@@ -24,11 +26,6 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 
 import com.example.valueinsoftbackend.Service.DashboardProviders.DashboardChartProvider;
 import com.example.valueinsoftbackend.Service.DashboardProviders.DashboardInventoryProvider;
@@ -40,44 +37,28 @@ import com.example.valueinsoftbackend.Service.DashboardProviders.DashboardProfit
 @Slf4j
 public class DashboardSummaryService {
 
-    private static final int DASHBOARD_EXECUTOR_THREADS = Math.min(
-            4,
-            Math.max(2, Runtime.getRuntime().availableProcessors())
-    );
-    private static final AtomicInteger DASHBOARD_THREAD_SEQUENCE = new AtomicInteger(1);
-
     private final DbBranch dbBranch;
     private final DashboardKpiProvider kpiProvider;
     private final DashboardChartProvider chartProvider;
     private final DashboardTopPerformerProvider topPerformerProvider;
     private final DashboardInventoryProvider inventoryProvider;
     private final DashboardProfitProvider profitProvider;
-    private final ExecutorService dashboardExecutor = Executors.newFixedThreadPool(
-            DASHBOARD_EXECUTOR_THREADS,
-            runnable -> {
-                Thread thread = new Thread(runnable, "dashboard-summary-" + DASHBOARD_THREAD_SEQUENCE.getAndIncrement());
-                thread.setDaemon(true);
-                return thread;
-            }
-    );
+    private final DashboardExecutionCoordinator executionCoordinator;
 
     public DashboardSummaryService(DbBranch dbBranch, 
                                    DashboardKpiProvider kpiProvider,
                                    DashboardChartProvider chartProvider,
                                    DashboardTopPerformerProvider topPerformerProvider,
                                    DashboardInventoryProvider inventoryProvider,
-                                   DashboardProfitProvider profitProvider) {
+                                   DashboardProfitProvider profitProvider,
+                                   DashboardExecutionCoordinator executionCoordinator) {
         this.dbBranch = dbBranch;
         this.kpiProvider = kpiProvider;
         this.chartProvider = chartProvider;
         this.topPerformerProvider = topPerformerProvider;
         this.inventoryProvider = inventoryProvider;
         this.profitProvider = profitProvider;
-    }
-
-    @PreDestroy
-    public void shutdownDashboardExecutor() {
-        dashboardExecutor.shutdownNow();
+        this.executionCoordinator = executionCoordinator;
     }
 
     @Cacheable(
@@ -85,114 +66,115 @@ public class DashboardSummaryService {
             key = "#companyId + ':' + #request.branchId + ':' + #request.date + ':' + (#request.period == null ? 'TODAY' : #request.period)"
     )
     public DashboardSummaryResponse getBranchSummary(Integer companyId, DashboardSummaryRequest request) {
-        
-        // Validate Branch belongs to Company
+        // Authentication and this inexpensive ownership check happen before admission.
         Branch branch = dbBranch.getBranchById(request.getBranchId());
         if (branch == null || branch.getBranchOfCompanyId() != companyId) {
             throw new ApiException(HttpStatus.FORBIDDEN, "BRANCH_ACCESS_DENIED", "Branch not found or access denied");
         }
 
-        DashboardSummaryResponse response = new DashboardSummaryResponse();
+        try (DashboardExecutionCoordinator.RequestLease ignored = executionCoordinator.acquireRequest()) {
+            DashboardSummaryResponse response = new DashboardSummaryResponse();
 
-        // 1. Context
-        DashboardSummaryResponse.DashboardContext context = new DashboardSummaryResponse.DashboardContext();
-        context.setBranchId(branch.getBranchID());
-        context.setBranchName(branch.getBranchName());
-        context.setDate(request.getDate());
-        context.setPeriod(request.getPeriod() != null ? request.getPeriod() : "TODAY");
-        context.setCurrency("EGP"); // In real app, this should come from Branch Settings
-        context.setGeneratedAt(ZonedDateTime.now(ZoneOffset.UTC).format(DateTimeFormatter.ISO_INSTANT));
-        response.setContext(context);
+            DashboardSummaryResponse.DashboardContext context = new DashboardSummaryResponse.DashboardContext();
+            context.setBranchId(branch.getBranchID());
+            context.setBranchName(branch.getBranchName());
+            context.setDate(request.getDate());
+            context.setPeriod(request.getPeriod() != null ? request.getPeriod() : "TODAY");
+            context.setCurrency("EGP");
+            context.setGeneratedAt(ZonedDateTime.now(ZoneOffset.UTC).format(DateTimeFormatter.ISO_INSTANT));
+            response.setContext(context);
 
-        // 2. Fetch KPIs asynchronously
-        CompletableFuture<DashboardKpiProvider.KpiPackage> kpiPackageFuture = CompletableFuture.supplyAsync(
-                () -> kpiProvider.getKpis(companyId, request.getBranchId(), request.getDate()),
-                dashboardExecutor
-        ).orTimeout(10, TimeUnit.SECONDS).exceptionally(ex -> {
-            log.warn("KPI fetch failed for branch {}", request.getBranchId(), ex);
-            response.getSectionStatus().put("kpis", "error");
-            return null;
-        });
+            DashboardTask<DashboardKpiProvider.KpiPackage> kpiTask = executionCoordinator.submit(
+                    "kpis", () -> kpiProvider.getKpis(companyId, request.getBranchId(), request.getDate()));
+            DashboardTask<DashboardSummaryResponse.DashboardCharts> chartsTask = executionCoordinator.submit(
+                    "charts", () -> chartProvider.getCharts(companyId, request.getBranchId(), request.getDate()));
+            DashboardTask<DashboardSummaryResponse.DashboardTopPerformers> performersTask = executionCoordinator.submit(
+                    "top_performers", () -> topPerformerProvider.getTopPerformers(
+                            companyId, request.getBranchId(), request.getDate()));
+            DashboardTask<List<DashboardSummaryResponse.DashboardAlert>> alertsTask = executionCoordinator.submit(
+                    "alerts", () -> inventoryProvider.getInventoryAlerts(companyId, request.getBranchId()));
 
-        // 3. Fetch Charts asynchronously
-        CompletableFuture<DashboardSummaryResponse.DashboardCharts> chartsFuture = CompletableFuture.supplyAsync(
-                () -> chartProvider.getCharts(companyId, request.getBranchId(), request.getDate()),
-                dashboardExecutor
-        ).orTimeout(5, TimeUnit.SECONDS).exceptionally(ex -> {
-            log.warn("Charts fetch failed", ex);
-            response.getSectionStatus().put("charts", "error");
-            return null;
-        });
+            DashboardKpiProvider.KpiPackage kpiPackage = awaitSection(
+                    kpiTask, Duration.ofSeconds(10), "kpis", request.getBranchId());
+            if (kpiPackage != null) {
+                response.setKpis(kpiPackage.kpis);
+                response.setComparisons(kpiPackage.comparisons);
+                response.getSectionStatus().put("kpis", "success");
+                response.getSectionStatus().put("comparisons", "success");
+            } else {
+                markSectionFailure(response, "kpis", "Dashboard KPIs were unavailable");
+                response.getSectionStatus().put("comparisons", "error");
+            }
 
-        // 4. Fetch Top Performers asynchronously
-        CompletableFuture<DashboardSummaryResponse.DashboardTopPerformers> topPerformersFuture = CompletableFuture.supplyAsync(
-                () -> topPerformerProvider.getTopPerformers(companyId, request.getBranchId(), request.getDate()),
-                dashboardExecutor
-        ).orTimeout(5, TimeUnit.SECONDS).exceptionally(ex -> {
-            log.warn("Top performers fetch failed", ex);
-            response.getSectionStatus().put("topPerformers", "error");
-            return null;
-        });
+            DashboardSummaryResponse.DashboardCharts charts = awaitSection(
+                    chartsTask, Duration.ofSeconds(5), "charts", request.getBranchId());
+            if (charts != null) {
+                response.setCharts(charts);
+                response.getSectionStatus().put("charts", "success");
+            } else {
+                markSectionFailure(response, "charts", "Dashboard charts were unavailable");
+            }
 
-        // 5. Fetch Inventory Alerts asynchronously
-        CompletableFuture<List<DashboardSummaryResponse.DashboardAlert>> alertsFuture = CompletableFuture.supplyAsync(
-                () -> inventoryProvider.getInventoryAlerts(companyId, request.getBranchId()),
-                dashboardExecutor
-        ).orTimeout(5, TimeUnit.SECONDS).exceptionally(ex -> {
-            log.warn("Inventory alerts fetch failed", ex);
-            return new ArrayList<>();
-        });
+            DashboardSummaryResponse.DashboardTopPerformers performers = awaitSection(
+                    performersTask, Duration.ofSeconds(5), "topPerformers", request.getBranchId());
+            if (performers != null) {
+                response.setTopPerformers(performers);
+                response.getSectionStatus().put("topPerformers", "success");
+            } else {
+                markSectionFailure(response, "topPerformers", "Top performers were unavailable");
+            }
 
-        // Await KPI completion
-        DashboardKpiProvider.KpiPackage kpiPackage = kpiPackageFuture.join();
-        if (kpiPackage != null) {
-            response.setKpis(kpiPackage.kpis);
-            response.setComparisons(kpiPackage.comparisons);
-            response.getSectionStatus().put("kpis", "success");
-            response.getSectionStatus().put("comparisons", "success");
+            List<DashboardSummaryResponse.DashboardAlert> alerts = awaitSection(
+                    alertsTask, Duration.ofSeconds(5), "alerts", request.getBranchId());
+            response.setAlerts(alerts != null ? alerts : new ArrayList<>());
+            if (alerts != null) {
+                response.getSectionStatus().put("alerts", "success");
+            } else {
+                markSectionFailure(response, "alerts", "Inventory alerts were unavailable");
+            }
+
+            try {
+                LocalDate baseDate = LocalDate.parse(request.getDate());
+                response.setProfitSummary(executionCoordinator.executeInline(
+                        "profit_summary",
+                        () -> profitProvider.getProfitSummary(
+                                companyId, request.getBranchId(), baseDate)));
+                response.getSectionStatus().put("profitSummary", "success");
+            } catch (Exception failure) {
+                log.error("Error providing profit summary: {}", failure.getMessage());
+                markSectionFailure(response, "profitSummary", "Failed to load financial data");
+            }
+
+            try {
+                response.setInventoryHealth(executionCoordinator.executeInline(
+                        "inventory_health",
+                        () -> inventoryProvider.getInventoryHealth(
+                                companyId, request.getBranchId())));
+                response.getSectionStatus().put("inventoryHealth", "success");
+            } catch (Exception failure) {
+                log.error("Error providing inventory health: {}", failure.getMessage());
+                markSectionFailure(response, "inventoryHealth", "Inventory health was unavailable");
+            }
+
+            return response;
         }
+    }
 
-        // Await Charts completion
-        DashboardSummaryResponse.DashboardCharts charts = chartsFuture.join();
-        if (charts != null) {
-            response.setCharts(charts);
-            response.getSectionStatus().put("charts", "success");
-        }
-
-        // Await Top Performers completion
-        DashboardSummaryResponse.DashboardTopPerformers topPerformers = topPerformersFuture.join();
-        if (topPerformers != null) {
-            response.setTopPerformers(topPerformers);
-            response.getSectionStatus().put("topPerformers", "success");
-        }
-
-        // Await Alerts completion
-        List<DashboardSummaryResponse.DashboardAlert> alerts = alertsFuture.join();
-        response.setAlerts(alerts != null ? alerts : new ArrayList<>());
-        response.getSectionStatus().put("alerts", alerts != null ? "success" : "error");
-
-        // 4. Profit Summary (Finance Snapshot)
+    private <T> T awaitSection(DashboardTask<T> task, Duration timeout,
+                               String section, Integer branchId) {
         try {
-            LocalDate baseDate = LocalDate.parse(request.getDate());
-            response.setProfitSummary(profitProvider.getProfitSummary(companyId, request.getBranchId(), baseDate));
-            response.getSectionStatus().put("profitSummary", "success");
-        } catch (Exception e) {
-            log.error("Error providing profit summary: {}", e.getMessage());
-            response.getSectionStatus().put("profitSummary", "error");
-            response.getWarnings().add(new DashboardSummaryResponse.DashboardWarning("profitSummary", "Failed to load financial data"));
+            return task.await(timeout);
+        } catch (DashboardExecutionCoordinator.DashboardTaskException failure) {
+            log.warn("Dashboard section failed section={} branchId={} reason={}",
+                    section, branchId, failure.getMessage());
+            return null;
         }
+    }
 
-        // 5. Inventory Health
-        try {
-            response.setInventoryHealth(inventoryProvider.getInventoryHealth(companyId, request.getBranchId()));
-            response.getSectionStatus().put("inventoryHealth", "success");
-        } catch (Exception e) {
-            log.error("Error providing inventory health: {}", e.getMessage());
-            response.getSectionStatus().put("inventoryHealth", "error");
-        }
-
-
-        return response;
+    private void markSectionFailure(DashboardSummaryResponse response,
+                                    String section, String warning) {
+        response.getSectionStatus().put(section, "error");
+        response.getWarnings().add(new DashboardSummaryResponse.DashboardWarning(section, warning));
     }
 
     @Cacheable(

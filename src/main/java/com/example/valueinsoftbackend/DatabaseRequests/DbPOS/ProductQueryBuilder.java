@@ -19,7 +19,8 @@ final class ProductQueryBuilder {
     private static final Pattern DATE_RANGE_PATTERN = Pattern.compile("'([^']+)'\\s+And\\s+'([^']+)'", Pattern.CASE_INSENSITIVE);
     private static final DateTimeFormatter FRONTEND_DATE_FORMAT = DateTimeFormatter.ofPattern("EEE MMM dd yyyy", Locale.ENGLISH);
     private static final String EFFECTIVE_QUANTITY_SQL =
-            "CASE WHEN COALESCE(prod.tracking_type, 'QUANTITY') IN ('IMEI', 'SERIAL') " +
+            "CASE WHEN COALESCE(prod.track_inventory, TRUE) = FALSE THEN 2147483647 " +
+                    "WHEN COALESCE(prod.tracking_type, 'QUANTITY') IN ('IMEI', 'SERIAL') " +
                     "THEN COALESCE(serialized_stock.available_quantity, 0) " +
                     "ELSE COALESCE(stock.quantity, 0) END";
     private static final String PRODUCT_SELECT_COLUMNS =
@@ -48,6 +49,7 @@ final class ProductQueryBuilder {
                     "prod.base_uom_code AS \"baseUomCode\", " +
                     "prod.pricing_policy_code AS \"pricingPolicyCode\", " +
                     "COALESCE(prod.tracking_type, 'QUANTITY') AS \"trackingType\", " +
+                    "COALESCE(prod.track_inventory, TRUE) AS \"trackInventory\", " +
                     "prod.sku AS sku, " +
                     "prod.barcode AS barcode, " +
                     "ibp.group_key AS \"groupKey\", " +

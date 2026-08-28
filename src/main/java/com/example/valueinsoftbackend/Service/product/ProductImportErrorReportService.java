@@ -8,6 +8,12 @@ import com.example.valueinsoftbackend.Model.InventoryImport.ProductImportErrorRe
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
+import java.io.BufferedWriter;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.io.OutputStreamWriter;
+import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -25,7 +31,7 @@ public class ProductImportErrorReportService {
         this.templateService = templateService;
     }
 
-    public String buildErrorReportCsv(int companyId, int branchId, long batchId) {
+    public void assertBatchAccess(int companyId, int branchId, long batchId) {
         Map<String, Object> batch = importRepository.findBatch(companyId, batchId);
         if (batch == null) {
             throw new ApiException(HttpStatus.NOT_FOUND, "IMPORT_BATCH_NOT_FOUND", "Import batch was not found");
@@ -34,6 +40,11 @@ public class ProductImportErrorReportService {
         if (batchBranchId == null || batchBranchId.intValue() != branchId) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "IMPORT_BATCH_BRANCH_MISMATCH", "Import batch does not belong to the selected branch");
         }
+    }
+
+    public void writeErrorReportCsv(int companyId, int branchId, long batchId, OutputStream outputStream)
+            throws IOException {
+        assertBatchAccess(companyId, branchId, batchId);
 
         List<String> canonicalColumns = templateService.columns()
                 .stream()
@@ -47,21 +58,29 @@ public class ProductImportErrorReportService {
         headers.add("error_codes");
         headers.add("error_messages");
 
-        StringBuilder csv = new StringBuilder();
-        appendCsvLine(csv, headers);
-        for (ProductImportErrorReportRow row : importRepository.errorReportRows(companyId, batchId)) {
-            List<String> values = new ArrayList<>();
-            values.add(String.valueOf(row.rowNumber()));
-            values.add(row.status());
-            for (String column : canonicalColumns) {
-                values.add(row.rawData().getOrDefault(column, ""));
-            }
-            values.add(joinErrors(row.errors(), ProductImportErrorResponse::fieldName));
-            values.add(joinErrors(row.errors(), ProductImportErrorResponse::code));
-            values.add(joinErrors(row.errors(), ProductImportErrorResponse::message));
-            appendCsvLine(csv, values);
+        BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(outputStream, StandardCharsets.UTF_8));
+        appendCsvLine(writer, headers);
+        try {
+            importRepository.streamErrorReportRows(companyId, batchId, row -> {
+                List<String> values = new ArrayList<>();
+                values.add(String.valueOf(row.rowNumber()));
+                values.add(row.status());
+                for (String column : canonicalColumns) {
+                    values.add(row.rawData().getOrDefault(column, ""));
+                }
+                values.add(joinErrors(row.errors(), ProductImportErrorResponse::fieldName));
+                values.add(joinErrors(row.errors(), ProductImportErrorResponse::code));
+                values.add(joinErrors(row.errors(), ProductImportErrorResponse::message));
+                try {
+                    appendCsvLine(writer, values);
+                } catch (IOException failure) {
+                    throw new UncheckedIOException(failure);
+                }
+            });
+        } catch (UncheckedIOException failure) {
+            throw failure.getCause();
         }
-        return csv.toString();
+        writer.flush();
     }
 
     private String joinErrors(List<ProductImportErrorResponse> errors, ErrorPartExtractor extractor) {
@@ -74,7 +93,7 @@ public class ProductImportErrorReportService {
                 .collect(Collectors.joining(" | "));
     }
 
-    private void appendCsvLine(StringBuilder csv, List<String> values) {
+    private void appendCsvLine(BufferedWriter csv, List<String> values) throws IOException {
         for (int i = 0; i < values.size(); i++) {
             if (i > 0) {
                 csv.append(',');

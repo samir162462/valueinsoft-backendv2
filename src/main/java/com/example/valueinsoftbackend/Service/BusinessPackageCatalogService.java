@@ -28,6 +28,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.text.Normalizer;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -170,6 +171,47 @@ public class BusinessPackageCatalogService {
             return requireBusinessPackage(resolveBusinessPackageId(null));
         }
         return requireBusinessPackage(tenant.getBusinessPackageId());
+    }
+
+    public String resolveTenantBranchMajor(int tenantId) {
+        BusinessPackageConfig businessPackage = getAssignedBusinessPackageForTenant(tenantId);
+        return firstNonBlank(
+                businessPackage.getOnboardingLabel(),
+                firstNonBlank(businessPackage.getDisplayName(), businessPackage.getPackageId())
+        );
+    }
+
+    @Transactional
+    public void markTenantAwaitingPayment(int tenantId, int branchId) {
+        TenantConfig tenant = requireTenant(tenantId);
+        dbConfigurationAdmin.updateTenantStatus(tenantId, "onboarding", tenant.getConfigVersion());
+        dbConfigurationAdmin.upsertOnboardingState(
+                tenantId,
+                "awaiting_payment",
+                "billing",
+                "[\"company_created\",\"tenant_schema_created\",\"first_branch_created\",\"branch_defaults_provisioned\"]",
+                "complete_branch_payment",
+                "{\"branchId\":" + branchId + ",\"blockingReason\":\"branch_subscription_not_active\"}"
+        );
+    }
+
+    @Transactional
+    public boolean completeTenantOnboardingAfterBilling(int tenantId, int branchId) {
+        var onboarding = dbTenants.getOnboardingState(tenantId);
+        if (onboarding == null || "completed".equalsIgnoreCase(onboarding.getStatus())) {
+            return false;
+        }
+        TenantConfig tenant = requireTenant(tenantId);
+        dbConfigurationAdmin.updateTenantStatus(tenantId, "active", tenant.getConfigVersion());
+        dbConfigurationAdmin.upsertOnboardingState(
+                tenantId,
+                "completed",
+                "complete",
+                "[\"company_created\",\"tenant_schema_created\",\"first_branch_created\",\"branch_defaults_provisioned\",\"billing_active\"]",
+                null,
+                "{\"branchId\":" + branchId + ",\"completedAt\":\"" + Instant.now() + "\"}"
+        );
+        return true;
     }
 
     @Transactional
@@ -387,6 +429,13 @@ public class BusinessPackageCatalogService {
             snapshot.put("branchGroups", legacyBranchGroups);
             return snapshot;
         }
+
+        Map<String, Object> source = new LinkedHashMap<>();
+        source.put("packageId", businessPackage.getPackageId());
+        source.put("packageConfigVersion", businessPackage.getConfigVersion());
+        source.put("seededAt", Instant.now().toString());
+        snapshot.put("source", source);
+        snapshot.put("customized", false);
 
         Set<String> usedGroupKeys = new HashSet<>();
         for (BusinessPackageGroupConfig groupConfig : businessPackage.getGroups()) {

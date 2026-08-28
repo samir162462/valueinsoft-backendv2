@@ -165,8 +165,10 @@ public class InventoryDraftService {
         payload.put("importBatchId", batchId);
         payload.set("confirmRequest", objectMapper.valueToTree(
                 request == null ? new ProductImportConfirmRequest() : request));
-        payload.set("importItems", objectMapper.valueToTree(
-                importRepository.eligibleRowsForImport(companyId, batchId)));
+        ProductImportRepository.EligibleRowsSnapshot importSnapshot =
+                importRepository.eligibleRowsSnapshot(companyId, batchId);
+        payload.put("importItemsFingerprint", importSnapshot.fingerprint());
+        payload.put("importItemCount", importSnapshot.count());
         InventoryDraftModels.DraftResponse created = create(principalName,
                 new InventoryDraftModels.CreateRequest(companyId, branchId,
                         InventoryDraftKind.PRODUCT_IMPORT, payload, requiredKey(idempotencyKey)));
@@ -595,12 +597,25 @@ public class InventoryDraftService {
         if (batchNode == null || !batchNode.canConvertToLong() || batchNode.asLong() <= 0) {
             throw badRequest("INVENTORY_DRAFT_IMPORT_BATCH_REQUIRED", "importBatchId is required");
         }
-        JsonNode frozenItems = draft.payload().path("importItems");
-        JsonNode currentItems = objectMapper.valueToTree(
-                importRepository.eligibleRowsForImport(draft.companyId(), batchNode.asLong()));
-        if (!frozenItems.isArray() || !hash(frozenItems).equals(hash(currentItems))) {
-            throw conflict("INVENTORY_DRAFT_IMPORT_SNAPSHOT_CHANGED",
-                    "The validated import rows changed after submission; withdraw and submit a new frozen batch");
+        JsonNode frozenFingerprint = draft.payload().get("importItemsFingerprint");
+        if (frozenFingerprint != null && frozenFingerprint.isTextual()) {
+            ProductImportRepository.EligibleRowsSnapshot currentSnapshot =
+                    importRepository.eligibleRowsSnapshot(draft.companyId(), batchNode.asLong());
+            int frozenCount = draft.payload().path("importItemCount").asInt(-1);
+            if (!frozenFingerprint.asText().equals(currentSnapshot.fingerprint())
+                    || frozenCount != currentSnapshot.count()) {
+                throw conflict("INVENTORY_DRAFT_IMPORT_SNAPSHOT_CHANGED",
+                        "The validated import rows changed after submission; withdraw and submit a new frozen batch");
+            }
+        } else {
+            // Backward compatibility for approval drafts created before fingerprints were introduced.
+            JsonNode frozenItems = draft.payload().path("importItems");
+            JsonNode currentItems = objectMapper.valueToTree(
+                    importRepository.eligibleRowsForImport(draft.companyId(), batchNode.asLong()));
+            if (!frozenItems.isArray() || !hash(frozenItems).equals(hash(currentItems))) {
+                throw conflict("INVENTORY_DRAFT_IMPORT_SNAPSHOT_CHANGED",
+                        "The validated import rows changed after submission; withdraw and submit a new frozen batch");
+            }
         }
         ProductImportConfirmRequest confirm = draft.payload().has("confirmRequest")
                 ? tree(draft.payload().get("confirmRequest"), ProductImportConfirmRequest.class,

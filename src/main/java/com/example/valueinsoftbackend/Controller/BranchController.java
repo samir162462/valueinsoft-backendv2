@@ -1,13 +1,18 @@
 package com.example.valueinsoftbackend.Controller;
 
+import com.example.valueinsoftbackend.Config.EndpointOwnership;
 import com.example.valueinsoftbackend.Model.Branch;
 import com.example.valueinsoftbackend.Model.BranchSettings.BranchSettingsBundleResponse;
 import com.example.valueinsoftbackend.Model.Company;
 import com.example.valueinsoftbackend.Model.Request.BranchSettings.BranchSettingsBatchUpdateRequest;
 import com.example.valueinsoftbackend.Model.Request.CreateBranchRequest;
+import com.example.valueinsoftbackend.Model.Request.BranchOnboardingStepUpdateRequest;
+import com.example.valueinsoftbackend.Model.Response.BranchCreationResponse;
+import com.example.valueinsoftbackend.Model.Response.BranchOnboardingResponse;
 import com.example.valueinsoftbackend.Service.security.AuthorizationService;
 import com.example.valueinsoftbackend.Service.branch.BranchService;
 import com.example.valueinsoftbackend.Service.branch.BranchSettingsService;
+import com.example.valueinsoftbackend.Service.branch.BranchOnboardingService;
 import com.example.valueinsoftbackend.Service.company.CompanyService;
 import com.example.valueinsoftbackend.Service.SubscriptionService;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -16,6 +21,8 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestMethod;
@@ -39,18 +46,21 @@ public class BranchController {
     private final SubscriptionService subscriptionService;
     private final AuthorizationService authorizationService;
     private final BranchSettingsService branchSettingsService;
+    private final BranchOnboardingService branchOnboardingService;
 
     @Autowired
     public BranchController(CompanyService companyService,
                             BranchService branchService,
                             SubscriptionService subscriptionService,
                             AuthorizationService authorizationService,
-                            BranchSettingsService branchSettingsService) {
+                            BranchSettingsService branchSettingsService,
+                            BranchOnboardingService branchOnboardingService) {
         this.companyService = companyService;
         this.branchService = branchService;
         this.subscriptionService = subscriptionService;
         this.authorizationService = authorizationService;
         this.branchSettingsService = branchSettingsService;
+        this.branchOnboardingService = branchOnboardingService;
     }
 
     @RequestMapping(value = "/getBranchById", method = RequestMethod.GET)
@@ -80,16 +90,45 @@ public class BranchController {
     }
 
     @PostMapping("/AddBranch")
-    public ResponseEntity<Object> newUser(@Valid @RequestBody CreateBranchRequest body,
-                                          Principal principal) {
+    @EndpointOwnership(
+            consumer = EndpointOwnership.Consumer.COMPANY_UI,
+            owner = "company-branch-management",
+            capability = "company.settings.edit",
+            dataScope = EndpointOwnership.DataScope.COMPANY
+    )
+    public ResponseEntity<BranchCreationResponse> createBranch(@Valid @RequestBody CreateBranchRequest body,
+                                                               Principal principal) {
         authorizationService.assertAuthenticatedCapability(
                 principal.getName(),
                 body.getCompanyId(),
                 null,
                 "company.settings.edit"
         );
-        int branchId = branchService.createBranch(body);
-        return ResponseEntity.status(HttpStatus.ACCEPTED).body("{\"title\" : \"the Branched added saved\", \"branchId\" : " + branchId + "}");
+        BranchCreationResponse response = branchService.createBillableBranch(body, principal.getName());
+        HttpStatus status = response.created() ? HttpStatus.CREATED : HttpStatus.OK;
+        return ResponseEntity.status(status).body(response);
+    }
+
+    @GetMapping("/{companyId}/{branchId}/onboarding")
+    public BranchOnboardingResponse getBranchOnboarding(@PathVariable("companyId") @Positive int companyId,
+                                                        @PathVariable("branchId") @Positive int branchId,
+                                                        Principal principal) {
+        authorizationService.assertAuthenticatedCapability(
+                principal.getName(), companyId, branchId, "company.settings.read");
+        return branchOnboardingService.getOnboarding(companyId, branchId);
+    }
+
+    @PutMapping("/{companyId}/{branchId}/onboarding/{stepKey}")
+    public BranchOnboardingResponse updateBranchOnboardingStep(
+            @PathVariable("companyId") @Positive int companyId,
+            @PathVariable("branchId") @Positive int branchId,
+            @PathVariable("stepKey") String stepKey,
+            @Valid @RequestBody BranchOnboardingStepUpdateRequest request,
+            Principal principal) {
+        authorizationService.assertAuthenticatedCapability(
+                principal.getName(), companyId, branchId, "company.settings.edit");
+        return branchOnboardingService.updateStep(
+                companyId, branchId, stepKey, request.getStatus(), principal.getName());
     }
 
     @RequestMapping(value = "/isActive/{branchId}", method = RequestMethod.GET)

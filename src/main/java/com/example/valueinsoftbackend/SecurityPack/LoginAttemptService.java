@@ -1,8 +1,14 @@
 package com.example.valueinsoftbackend.SecurityPack;
 
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import com.example.valueinsoftbackend.ExceptionPack.ApiException;
+import io.micrometer.core.instrument.FunctionCounter;
+import io.micrometer.core.instrument.Gauge;
+import io.micrometer.core.instrument.MeterRegistry;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -10,8 +16,8 @@ import org.springframework.stereotype.Service;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.net.InetAddress;
 import java.util.Locale;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * P1-5: brute-force / credential-stuffing protection for the authentication endpoint.
@@ -31,6 +37,8 @@ import java.util.concurrent.ConcurrentHashMap;
 @Slf4j
 public class LoginAttemptService {
 
+    private static final int MAX_KEY_COMPONENT_LENGTH = 128;
+
     private final boolean enabled;
     private final boolean enforce;
     private final int maxAttempts;
@@ -38,7 +46,7 @@ public class LoginAttemptService {
     private final Duration lockout;
     private final Clock clock;
 
-    private final ConcurrentHashMap<String, Counter> counters = new ConcurrentHashMap<>();
+    private final Cache<String, Counter> counters;
 
     @Autowired
     public LoginAttemptService(
@@ -46,20 +54,37 @@ public class LoginAttemptService {
             @Value("${vls.security.login.rate-limit.enforce:true}") boolean enforce,
             @Value("${vls.security.login.rate-limit.max-attempts:5}") int maxAttempts,
             @Value("${vls.security.login.rate-limit.window-seconds:300}") long windowSeconds,
-            @Value("${vls.security.login.rate-limit.lockout-seconds:900}") long lockoutSeconds) {
+            @Value("${vls.security.login.rate-limit.lockout-seconds:900}") long lockoutSeconds,
+            @Value("${vls.security.login.rate-limit.maximum-keys:50000}") long maximumKeys,
+            @Value("${vls.security.login.rate-limit.retention-seconds:960}") long retentionSeconds,
+            ObjectProvider<MeterRegistry> meterRegistryProvider) {
         this(enabled, enforce, maxAttempts,
-                Duration.ofSeconds(windowSeconds), Duration.ofSeconds(lockoutSeconds), Clock.systemUTC());
+                Duration.ofSeconds(windowSeconds), Duration.ofSeconds(lockoutSeconds), Clock.systemUTC(),
+                maximumKeys, Duration.ofSeconds(retentionSeconds), meterRegistryProvider.getIfAvailable());
     }
 
     // Visible for testing (deterministic clock + explicit thresholds).
     public LoginAttemptService(boolean enabled, boolean enforce, int maxAttempts,
                                Duration window, Duration lockout, Clock clock) {
+        this(enabled, enforce, maxAttempts, window, lockout, clock, 50_000,
+                maxDuration(window, lockout).plusSeconds(60), null);
+    }
+
+    LoginAttemptService(boolean enabled, boolean enforce, int maxAttempts,
+                        Duration window, Duration lockout, Clock clock,
+                        long maximumKeys, Duration retention, MeterRegistry meterRegistry) {
         this.enabled = enabled;
         this.enforce = enforce;
         this.maxAttempts = Math.max(1, maxAttempts);
         this.window = window;
         this.lockout = lockout;
         this.clock = clock;
+        this.counters = Caffeine.newBuilder()
+                .maximumSize(Math.max(1, maximumKeys))
+                .expireAfterAccess(normalizeRetention(retention))
+                .recordStats()
+                .build();
+        bindMetrics(meterRegistry);
     }
 
     /**
@@ -94,13 +119,20 @@ public class LoginAttemptService {
 
     /** Clears counters for a successful authentication. */
     public void reset(String username, String ip) {
-        counters.remove(usernameKey(username));
-        counters.remove(ipKey(ip));
+        counters.invalidate(usernameKey(username));
+        counters.invalidate(ipKey(ip));
     }
 
     /** Test/ops helper: drop all tracked state. */
     public void clearAll() {
-        counters.clear();
+        counters.invalidateAll();
+        counters.cleanUp();
+    }
+
+    /** Current physical entry count after applying pending expiry/eviction maintenance. */
+    public long trackedKeyCount() {
+        counters.cleanUp();
+        return counters.estimatedSize();
     }
 
     /** Whether the given username is currently locked (used by tests/diagnostics). */
@@ -109,12 +141,12 @@ public class LoginAttemptService {
     }
 
     private boolean isLocked(String key, Instant now) {
-        Counter counter = counters.get(key);
+        Counter counter = counters.getIfPresent(key);
         return counter != null && counter.lockedUntil != null && now.isBefore(counter.lockedUntil);
     }
 
     private void registerFailure(String key, Instant now) {
-        counters.compute(key, (ignored, existing) -> {
+        counters.asMap().compute(key, (ignored, existing) -> {
             Counter counter = (existing == null) ? new Counter() : existing;
             boolean currentlyLocked = counter.lockedUntil != null && now.isBefore(counter.lockedUntil);
             if (!currentlyLocked) {
@@ -134,11 +166,58 @@ public class LoginAttemptService {
     }
 
     private String usernameKey(String username) {
-        return "u:" + (username == null ? "" : username.trim().toLowerCase(Locale.ROOT));
+        return "u:" + bounded(username == null ? "" : username.trim().toLowerCase(Locale.ROOT));
     }
 
     private String ipKey(String ip) {
-        return "ip:" + (ip == null ? "" : ip.trim());
+        return "ip:" + bounded(canonicalIp(ip));
+    }
+
+    private String canonicalIp(String ip) {
+        String normalized = ip == null ? "" : ip.trim().toLowerCase(Locale.ROOT);
+        if (normalized.startsWith("[") && normalized.endsWith("]")) {
+            normalized = normalized.substring(1, normalized.length() - 1);
+        }
+        boolean numericAddress = normalized.contains(":")
+                || normalized.matches("\\d{1,3}(\\.\\d{1,3}){3}");
+        if (!normalized.isBlank() && numericAddress) {
+            try {
+                return InetAddress.getByName(normalized).getHostAddress();
+            } catch (Exception ignored) {
+                // Preserve the bounded textual value when it is not a valid numeric address.
+            }
+        }
+        return normalized;
+    }
+
+    private String bounded(String value) {
+        return value.length() <= MAX_KEY_COMPONENT_LENGTH
+                ? value
+                : value.substring(0, MAX_KEY_COMPONENT_LENGTH);
+    }
+
+    private void bindMetrics(MeterRegistry meterRegistry) {
+        if (meterRegistry == null) {
+            return;
+        }
+        Gauge.builder("vls.security.login.rate.limit.keys", counters, Cache::estimatedSize)
+                .description("Login rate-limit username and IP keys retained in memory")
+                .register(meterRegistry);
+        FunctionCounter.builder("vls.security.login.rate.limit.evictions", counters,
+                        cache -> cache.stats().evictionCount())
+                .description("Login rate-limit keys evicted by the bounded cache")
+                .register(meterRegistry);
+    }
+
+    private static Duration maxDuration(Duration first, Duration second) {
+        return first.compareTo(second) >= 0 ? first : second;
+    }
+
+    private static Duration normalizeRetention(Duration retention) {
+        if (retention == null || retention.isZero() || retention.isNegative()) {
+            return Duration.ofMinutes(16);
+        }
+        return retention;
     }
 
     private static final class Counter {

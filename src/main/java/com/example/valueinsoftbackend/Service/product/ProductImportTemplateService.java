@@ -1,9 +1,11 @@
 package com.example.valueinsoftbackend.Service.product;
 
+import com.example.valueinsoftbackend.Model.Configuration.BusinessPackageConfig;
 import com.example.valueinsoftbackend.Model.Inventory.TrackingType;
 import com.example.valueinsoftbackend.Model.InventoryImport.ProductImportColumn;
 import com.example.valueinsoftbackend.Model.InventoryImport.ProductImportMode;
 import com.example.valueinsoftbackend.Model.Product;
+import com.example.valueinsoftbackend.Service.BusinessPackageCatalogService;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
@@ -40,8 +42,8 @@ public class ProductImportTemplateService {
             new ProductImportColumn("tax_percentage", false, "Optional tax percentage."),
             new ProductImportColumn("expiry_date", false, "Optional YYYY-MM-DD date."),
             new ProductImportColumn("image_url", false, "Optional image URL."),
-            new ProductImportColumn("business_line_key", false, "Optional. Default is MOBILE."),
-            new ProductImportColumn("template_key", false, "Optional. Default is mobile_device."),
+            new ProductImportColumn("business_line_key", false, "Optional. Default follows the company business package."),
+            new ProductImportColumn("template_key", false, "Optional. Default follows the company business package."),
             new ProductImportColumn("pricing_policy_code", false, "Optional. Default is FIXED_RETAIL."),
             new ProductImportColumn("allow_below_cost", false, "Optional boolean flag."),
             new ProductImportColumn("imei", false, "Required per row for IMEI-tracked products (unit_code=IMEI). One row per device; rows sharing the same product_name + category are grouped into a single product and each row becomes one serialized unit."),
@@ -50,20 +52,26 @@ public class ProductImportTemplateService {
     );
 
     private final ProductService productService;
+    private final BusinessPackageCatalogService businessPackageCatalogService;
 
-    public ProductImportTemplateService(ProductService productService) {
+    public ProductImportTemplateService(ProductService productService,
+                                        BusinessPackageCatalogService businessPackageCatalogService) {
         this.productService = productService;
+        this.businessPackageCatalogService = businessPackageCatalogService;
     }
 
     public String buildCsvTemplate(int companyId, int branchId, ProductImportMode mode) {
         ProductImportMode effectiveMode = mode == null ? ProductImportMode.ADD_ONLY : mode;
+        BusinessPackageConfig businessPackage = businessPackageCatalogService.getAssignedBusinessPackageForTenant(companyId);
+        String defaultBusinessLine = firstText(businessPackage.getBusinessLineKey(), "MOBILE");
+        String defaultTemplate = "AUTO".equals(defaultBusinessLine) ? "auto_part" : "mobile_device";
         String sampleBatchKey = Long.toString(System.currentTimeMillis(), 36).toUpperCase(Locale.ROOT);
         List<List<String>> sampleRows = productService
                 .getProductsAllRange(String.valueOf(branchId), companyId, null)
                 .stream()
                 .filter(this::isImportCompatible)
                 .limit(SAMPLE_PRODUCT_LIMIT)
-                .map(product -> productRow(product, branchId, effectiveMode, sampleBatchKey))
+                .map(product -> productRow(product, branchId, effectiveMode, sampleBatchKey, defaultBusinessLine, defaultTemplate))
                 .toList();
 
         return "\uFEFFsep=,\r\n"
@@ -99,7 +107,12 @@ public class ProductImportTemplateService {
                 && product.getRPrice() >= product.getLPrice();
     }
 
-    private List<String> productRow(Product product, int branchId, ProductImportMode mode, String sampleBatchKey) {
+    private List<String> productRow(Product product,
+                                    int branchId,
+                                    ProductImportMode mode,
+                                    String sampleBatchKey,
+                                    String defaultBusinessLine,
+                                    String defaultTemplate) {
         boolean addOnly = mode == ProductImportMode.ADD_ONLY;
         String sourceBarcode = sourceBarcode(product);
         String barcode = addOnly
@@ -137,8 +150,8 @@ public class ProductImportTemplateService {
                 "",
                 "",
                 imageUrl,
-                firstText(product.getBusinessLineKey(), "MOBILE"),
-                firstText(product.getTemplateKey(), "mobile_device"),
+                firstText(product.getBusinessLineKey(), defaultBusinessLine),
+                firstText(product.getTemplateKey(), defaultTemplate),
                 firstText(product.getPricingPolicyCode(), "FIXED_RETAIL"),
                 "false",
                 "",

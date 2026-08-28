@@ -17,12 +17,20 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.jdbc.core.RowCallbackHandler;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+
+import javax.sql.DataSource;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -31,20 +39,25 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
 
 @Repository
 public class ProductImportRepository {
 
     private final NamedParameterJdbcTemplate jdbcTemplate;
+    private final NamedParameterJdbcTemplate exportJdbcTemplate;
     private final ObjectMapper objectMapper;
     private final int previewPageMaxSize;
-    private final Set<Integer> importTablesReady = ConcurrentHashMap.newKeySet();
 
     public ProductImportRepository(NamedParameterJdbcTemplate jdbcTemplate,
+                                   DataSource dataSource,
                                    ObjectMapper objectMapper,
-                                   @Value("${inventory.import.preview-page-max-size:100}") int previewPageMaxSize) {
+                                   @Value("${inventory.import.preview-page-max-size:100}") int previewPageMaxSize,
+                                   @Value("${inventory.import.error-report-fetch-size:250}") int errorReportFetchSize) {
         this.jdbcTemplate = jdbcTemplate;
+        JdbcTemplate exportTemplate = new JdbcTemplate(dataSource);
+        exportTemplate.setFetchSize(Math.max(50, errorReportFetchSize));
+        this.exportJdbcTemplate = new NamedParameterJdbcTemplate(exportTemplate);
         this.objectMapper = objectMapper;
         this.previewPageMaxSize = Math.max(1, previewPageMaxSize);
     }
@@ -110,7 +123,8 @@ public class ProductImportRepository {
                 .toArray(MapSqlParameterSource[]::new);
         jdbcTemplate.batchUpdate(sql, params);
 
-        Map<Integer, Long> rowIds = rowIdsByNumber(companyId, batchId);
+        Map<Integer, Long> rowIds = rowIdsByNumber(companyId, batchId,
+                rows.stream().map(ParsedProductImportRow::getRowNumber).toList());
         insertErrors(companyId, branchId, batchId, rowIds, rows);
     }
 
@@ -184,9 +198,15 @@ public class ProductImportRepository {
                 WHERE serial IN (:barcodes)
                 """.formatted(TenantSqlIdentifiers.inventoryProductTable(companyId));
         Map<String, Long> result = new HashMap<>();
-        jdbcTemplate.query(sql, new MapSqlParameterSource("barcodes", barcodes), rs -> {
-            result.put(normalize(rs.getString("serial")), rs.getLong("product_id"));
-        });
+        List<String> candidates = barcodes.stream()
+                .filter(value -> value != null && !value.isBlank())
+                .distinct()
+                .toList();
+        for (int start = 0; start < candidates.size(); start += 1000) {
+            List<String> chunk = candidates.subList(start, Math.min(start + 1000, candidates.size()));
+            jdbcTemplate.query(sql, new MapSqlParameterSource("barcodes", chunk), (RowCallbackHandler) rs ->
+                    result.put(normalize(rs.getString("serial")), rs.getLong("product_id")));
+        }
         return result;
     }
 
@@ -447,7 +467,10 @@ public class ProductImportRepository {
     public Map<String, Object> findBatchForUpdate(int companyId, long batchId) {
         String sql = """
                 SELECT id, company_id, branch_id, mode, status, total_rows, valid_rows, warning_rows,
-                       invalid_rows, duplicate_rows, inserted_rows, updated_rows, skipped_rows, failed_rows
+                       invalid_rows, duplicate_rows, inserted_rows, updated_rows, skipped_rows, failed_rows,
+                       confirmed_by, confirmed_at,
+                       settings_json ->> 'confirmPaymentOption' AS confirm_payment_option,
+                       settings_json ->> 'confirmPaymentMethod' AS confirm_payment_method
                 FROM %s
                 WHERE id = :batchId
                 FOR UPDATE
@@ -468,19 +491,26 @@ public class ProductImportRepository {
         return rows.isEmpty() ? null : rows.get(0);
     }
 
-    public void markBatchImporting(int companyId, long batchId, String confirmedBy) {
+    public void markBatchImporting(int companyId, long batchId, String confirmedBy,
+                                   String paymentOption, String paymentMethod) {
         String sql = """
                 UPDATE %s
                 SET status = 'IMPORTING',
                     confirmed_by = :confirmedBy,
                     confirmed_at = NOW(),
+                    settings_json = COALESCE(settings_json, '{}'::jsonb)
+                        || jsonb_strip_nulls(jsonb_build_object(
+                            'confirmPaymentOption', CAST(:paymentOption AS text),
+                            'confirmPaymentMethod', CAST(:paymentMethod AS text))),
                     updated_at = NOW()
                 WHERE id = :batchId
                 """.formatted(batchTable(companyId));
 
         jdbcTemplate.update(sql, new MapSqlParameterSource()
                 .addValue("batchId", batchId)
-                .addValue("confirmedBy", confirmedBy));
+                .addValue("confirmedBy", confirmedBy)
+                .addValue("paymentOption", paymentOption)
+                .addValue("paymentMethod", paymentMethod));
     }
 
     public List<ProductImportStagedRow> eligibleRowsForImport(int companyId, long batchId) {
@@ -503,16 +533,175 @@ public class ProductImportRepository {
         ));
     }
 
+    public List<ProductImportStagedRow> eligibleStandardRowsAfter(int companyId, long batchId,
+                                                                   int afterRowNumber, int limit) {
+        String sql = """
+                SELECT id, row_number, status, action, existing_product_id, normalized_data::text AS normalized_data_json
+                FROM %s
+                WHERE batch_id = :batchId
+                  AND status IN ('VALID', 'WARNING')
+                  AND action IN ('INSERT', 'UPDATE', 'RECEIVE')
+                  AND row_number > :afterRowNumber
+                  AND NOT (
+                      COALESCE(normalized_data ->> '_tracking_type', '') IN ('IMEI', 'SERIAL')
+                      AND action IN ('INSERT', 'RECEIVE')
+                  )
+                ORDER BY row_number ASC
+                LIMIT :limit
+                """.formatted(rowTable(companyId));
+        return stagedRows(sql, new MapSqlParameterSource()
+                .addValue("batchId", batchId)
+                .addValue("afterRowNumber", Math.max(0, afterRowNumber))
+                .addValue("limit", Math.min(Math.max(1, limit), 500)));
+    }
+
+    public List<String> eligibleSerializedGroupKeysAfter(int companyId, long batchId,
+                                                          String afterGroupKey, int limit) {
+        String sql = """
+                SELECT DISTINCT normalized_data ->> '_group_key' AS group_key
+                FROM %s
+                WHERE batch_id = :batchId
+                  AND status IN ('VALID', 'WARNING')
+                  AND action IN ('INSERT', 'RECEIVE')
+                  AND COALESCE(normalized_data ->> '_tracking_type', '') IN ('IMEI', 'SERIAL')
+                  AND COALESCE(normalized_data ->> '_group_key', '') > :afterGroupKey
+                ORDER BY group_key ASC
+                LIMIT :limit
+                """.formatted(rowTable(companyId));
+        return jdbcTemplate.queryForList(sql, new MapSqlParameterSource()
+                .addValue("batchId", batchId)
+                .addValue("afterGroupKey", afterGroupKey == null ? "" : afterGroupKey)
+                .addValue("limit", Math.min(Math.max(1, limit), 500)), String.class);
+    }
+
+    public List<SerializedGroupCursor> eligibleSerializedGroupsAfterRowNumber(int companyId,
+                                                                               long batchId,
+                                                                               int afterRowNumber,
+                                                                               int limit) {
+        String groupExpression = "CASE WHEN COALESCE(normalized_data ->> '_group_key', '') = '' "
+                + "THEN 'ROW:' || id::text ELSE normalized_data ->> '_group_key' END";
+        String sql = """
+                SELECT %s AS group_key, MIN(row_number) AS first_row_number
+                FROM %s
+                WHERE batch_id = :batchId
+                  AND status IN ('VALID', 'WARNING')
+                  AND action IN ('INSERT', 'RECEIVE')
+                  AND COALESCE(normalized_data ->> '_tracking_type', '') IN ('IMEI', 'SERIAL')
+                GROUP BY %s
+                HAVING MIN(row_number) > :afterRowNumber
+                ORDER BY first_row_number ASC, group_key ASC
+                LIMIT :limit
+                """.formatted(groupExpression, rowTable(companyId), groupExpression);
+        return jdbcTemplate.query(sql, new MapSqlParameterSource()
+                        .addValue("batchId", batchId)
+                        .addValue("afterRowNumber", Math.max(0, afterRowNumber))
+                        .addValue("limit", Math.min(Math.max(1, limit), 500)),
+                (rs, rowNum) -> new SerializedGroupCursor(
+                        rs.getString("group_key"), rs.getInt("first_row_number")));
+    }
+
+    public List<ProductImportStagedRow> eligibleSerializedRowsByGroup(int companyId, long batchId,
+                                                                       String groupKey, int limit) {
+        String groupExpression = "CASE WHEN COALESCE(normalized_data ->> '_group_key', '') = '' "
+                + "THEN 'ROW:' || id::text ELSE normalized_data ->> '_group_key' END";
+        String sql = """
+                SELECT id, row_number, status, action, existing_product_id, normalized_data::text AS normalized_data_json
+                FROM %s
+                WHERE batch_id = :batchId
+                  AND status IN ('VALID', 'WARNING')
+                  AND action IN ('INSERT', 'RECEIVE')
+                  AND COALESCE(normalized_data ->> '_tracking_type', '') IN ('IMEI', 'SERIAL')
+                  AND %s = :groupKey
+                ORDER BY row_number ASC
+                LIMIT :limit
+                """.formatted(rowTable(companyId), groupExpression);
+        return stagedRows(sql, new MapSqlParameterSource()
+                .addValue("batchId", batchId)
+                .addValue("groupKey", groupKey)
+                .addValue("limit", Math.min(Math.max(1, limit), 501)));
+    }
+
+    public int maxEligibleSerializedGroupSize(int companyId, long batchId) {
+        String groupExpression = "CASE WHEN COALESCE(normalized_data ->> '_group_key', '') = '' "
+                + "THEN 'ROW:' || id::text ELSE normalized_data ->> '_group_key' END";
+        String sql = """
+                SELECT COALESCE(MAX(group_size), 0)
+                FROM (
+                    SELECT COUNT(*) AS group_size
+                    FROM %s
+                    WHERE batch_id = :batchId
+                      AND status IN ('VALID', 'WARNING')
+                      AND action IN ('INSERT', 'RECEIVE')
+                      AND COALESCE(normalized_data ->> '_tracking_type', '') IN ('IMEI', 'SERIAL')
+                    GROUP BY %s
+                ) grouped_rows
+                """.formatted(rowTable(companyId), groupExpression);
+        Integer size = jdbcTemplate.queryForObject(sql,
+                new MapSqlParameterSource("batchId", batchId), Integer.class);
+        return size == null ? 0 : size;
+    }
+
+    @Transactional(readOnly = true)
+    public EligibleRowsSnapshot eligibleRowsSnapshot(int companyId, long batchId) {
+        String sql = """
+                SELECT id, row_number, status, action, existing_product_id,
+                       normalized_data::text AS normalized_data_json
+                FROM %s
+                WHERE batch_id = :batchId
+                  AND status IN ('VALID', 'WARNING')
+                  AND action IN ('INSERT', 'UPDATE', 'RECEIVE')
+                ORDER BY row_number ASC
+                """.formatted(rowTable(companyId));
+
+        MessageDigest digest = sha256();
+        int[] count = {0};
+        exportJdbcTemplate.query(sql, new MapSqlParameterSource("batchId", batchId),
+                (RowCallbackHandler) rs -> {
+                    updateDigest(digest, Long.toString(rs.getLong("id")));
+                    updateDigest(digest, Integer.toString(rs.getInt("row_number")));
+                    updateDigest(digest, rs.getString("status"));
+                    updateDigest(digest, rs.getString("action"));
+                    updateDigest(digest, rs.getString("existing_product_id"));
+                    updateDigest(digest, rs.getString("normalized_data_json"));
+                    count[0]++;
+                });
+        return new EligibleRowsSnapshot(java.util.HexFormat.of().formatHex(digest.digest()), count[0]);
+    }
+
     public int countIneligibleRows(int companyId, long batchId) {
         String sql = """
                 SELECT COUNT(*)
                 FROM %s
                 WHERE batch_id = :batchId
-                  AND status NOT IN ('VALID', 'WARNING')
+                  AND status IN ('INVALID', 'DUPLICATE')
                 """.formatted(rowTable(companyId));
 
         Integer count = jdbcTemplate.queryForObject(sql, new MapSqlParameterSource("batchId", batchId), Integer.class);
         return count == null ? 0 : count;
+    }
+
+    public ImportProgressSnapshot importProgressSnapshot(int companyId, long batchId) {
+        String sql = """
+                SELECT
+                    COALESCE(SUM(CASE
+                        WHEN action IN ('INSERT', 'UPDATE', 'RECEIVE')
+                         AND status IN ('VALID', 'WARNING', 'IMPORTED', 'UPDATED', 'IMPORT_FAILED')
+                        THEN 1 ELSE 0 END), 0) AS eligible_rows,
+                    COALESCE(SUM(CASE WHEN status = 'IMPORTED' THEN 1 ELSE 0 END), 0) AS inserted_rows,
+                    COALESCE(SUM(CASE WHEN status = 'UPDATED' THEN 1 ELSE 0 END), 0) AS updated_rows,
+                    COALESCE(SUM(CASE WHEN status IN ('INVALID', 'DUPLICATE') THEN 1 ELSE 0 END), 0) AS skipped_rows,
+                    COALESCE(SUM(CASE WHEN status = 'IMPORT_FAILED' THEN 1 ELSE 0 END), 0) AS failed_rows
+                FROM %s
+                WHERE batch_id = :batchId
+                """.formatted(rowTable(companyId));
+        return jdbcTemplate.queryForObject(sql,
+                new MapSqlParameterSource("batchId", batchId),
+                (rs, rowNum) -> new ImportProgressSnapshot(
+                        rs.getInt("eligible_rows"),
+                        rs.getInt("inserted_rows"),
+                        rs.getInt("updated_rows"),
+                        rs.getInt("skipped_rows"),
+                        rs.getInt("failed_rows")));
     }
 
     public void markRowImported(int companyId, long rowId, long productId) {
@@ -653,7 +842,9 @@ public class ProductImportRepository {
         return deleted;
     }
 
-    public List<ProductImportErrorReportRow> errorReportRows(int companyId, long batchId) {
+    @Transactional(readOnly = true, propagation = Propagation.REQUIRES_NEW)
+    public void streamErrorReportRows(int companyId, long batchId,
+                                      Consumer<ProductImportErrorReportRow> rowConsumer) {
         String sql = """
                 SELECT row.row_number,
                        row.status,
@@ -678,12 +869,13 @@ public class ProductImportRepository {
                 ORDER BY row.row_number ASC
                 """.formatted(rowTable(companyId), errorTable(companyId));
 
-        return jdbcTemplate.query(sql, new MapSqlParameterSource("batchId", batchId), (rs, rowNum) -> new ProductImportErrorReportRow(
-                rs.getInt("row_number"),
-                rs.getString("status"),
-                parseStringMap(rs.getString("raw_data_json")),
-                parseErrors(rs.getString("errors_json"))
-        ));
+        exportJdbcTemplate.query(sql, new MapSqlParameterSource("batchId", batchId),
+                (RowCallbackHandler) rs -> rowConsumer.accept(new ProductImportErrorReportRow(
+                        rs.getInt("row_number"),
+                        rs.getString("status"),
+                        parseStringMap(rs.getString("raw_data_json")),
+                        parseErrors(rs.getString("errors_json"))
+                )));
     }
 
     private void insertErrors(int companyId, int branchId, long batchId, Map<Integer, Long> rowIds, List<ParsedProductImportRow> rows) {
@@ -720,10 +912,16 @@ public class ProductImportRepository {
         jdbcTemplate.batchUpdate(sql, params.toArray(MapSqlParameterSource[]::new));
     }
 
-    private Map<Integer, Long> rowIdsByNumber(int companyId, long batchId) {
-        String sql = "SELECT id, row_number FROM " + rowTable(companyId) + " WHERE batch_id = :batchId";
+    private Map<Integer, Long> rowIdsByNumber(int companyId, long batchId, List<Integer> rowNumbers) {
+        if (rowNumbers.isEmpty()) {
+            return Map.of();
+        }
+        String sql = "SELECT id, row_number FROM " + rowTable(companyId)
+                + " WHERE batch_id = :batchId AND row_number IN (:rowNumbers)";
         Map<Integer, Long> ids = new LinkedHashMap<>();
-        jdbcTemplate.query(sql, new MapSqlParameterSource("batchId", batchId),
+        jdbcTemplate.query(sql, new MapSqlParameterSource()
+                        .addValue("batchId", batchId)
+                        .addValue("rowNumbers", rowNumbers),
                 (RowCallbackHandler) rs -> ids.put(rs.getInt("row_number"), rs.getLong("id")));
         return ids;
     }
@@ -734,6 +932,17 @@ public class ProductImportRepository {
         } catch (JsonProcessingException ex) {
             return List.of();
         }
+    }
+
+    private List<ProductImportStagedRow> stagedRows(String sql, MapSqlParameterSource params) {
+        return jdbcTemplate.query(sql, params, (rs, rowNum) -> new ProductImportStagedRow(
+                rs.getLong("id"),
+                rs.getInt("row_number"),
+                rs.getString("status"),
+                rs.getString("action"),
+                rs.getObject("existing_product_id") == null ? null : rs.getLong("existing_product_id"),
+                parseStringMap(rs.getString("normalized_data_json"))
+        ));
     }
 
     private Map<String, String> parseStringMap(String json) {
@@ -824,35 +1033,15 @@ public class ProductImportRepository {
     }
 
     private String batchTable(int companyId) {
-        ensureImportTables(companyId);
         return TenantSqlIdentifiers.inventoryImportBatchTable(companyId);
     }
 
     private String rowTable(int companyId) {
-        ensureImportTables(companyId);
         return TenantSqlIdentifiers.inventoryImportRowTable(companyId);
     }
 
     private String errorTable(int companyId) {
-        ensureImportTables(companyId);
         return TenantSqlIdentifiers.inventoryImportErrorTable(companyId);
-    }
-
-    private void ensureImportTables(int companyId) {
-        if (importTablesReady.contains(companyId)) {
-            return;
-        }
-
-        synchronized (importTablesReady) {
-            if (importTablesReady.contains(companyId)) {
-                return;
-            }
-
-            String schemaName = TenantSqlIdentifiers.companySchema(companyId);
-            jdbcTemplate.getJdbcOperations()
-                    .execute("SELECT public.create_inventory_product_import_tables_for_tenant('" + schemaName + "')");
-            importTablesReady.add(companyId);
-        }
     }
 
     private String blankToNull(String value) {
@@ -861,6 +1050,36 @@ public class ProductImportRepository {
 
     private String normalize(String value) {
         return value == null ? "" : value.trim().toUpperCase(java.util.Locale.ROOT);
+    }
+
+    private MessageDigest sha256() {
+        try {
+            return MessageDigest.getInstance("SHA-256");
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException("SHA-256 is unavailable", impossible);
+        }
+    }
+
+    private void updateDigest(MessageDigest digest, String value) {
+        byte[] bytes = (value == null ? "" : value).getBytes(StandardCharsets.UTF_8);
+        digest.update((byte) (bytes.length >>> 24));
+        digest.update((byte) (bytes.length >>> 16));
+        digest.update((byte) (bytes.length >>> 8));
+        digest.update((byte) bytes.length);
+        digest.update(bytes);
+    }
+
+    public record EligibleRowsSnapshot(String fingerprint, int count) {
+    }
+
+    public record SerializedGroupCursor(String groupKey, int firstRowNumber) {
+    }
+
+    public record ImportProgressSnapshot(int eligibleRows,
+                                         int insertedRows,
+                                         int updatedRows,
+                                         int skippedRows,
+                                         int failedRows) {
     }
 
     private boolean isConfirmable(String status, int validRows, int warningRows) {

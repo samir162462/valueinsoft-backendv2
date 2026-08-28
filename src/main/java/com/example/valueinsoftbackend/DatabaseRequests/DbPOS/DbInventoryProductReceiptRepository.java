@@ -102,6 +102,7 @@ public class DbInventoryProductReceiptRepository {
                 FROM %s
                 WHERE company_id = :companyId
                   AND product_id = :productId
+                  AND lifecycle_status = 'ACTIVE'
                 FOR UPDATE
                 """.formatted(TenantSqlIdentifiers.inventoryProductTable(companyId));
         List<ProductReceiptProductSnapshot> rows = jdbcTemplate.query(sql, new MapSqlParameterSource()
@@ -425,5 +426,4 @@ public class DbInventoryProductReceiptRepository {
         return trimmed.length() <= maxLength ? trimmed : trimmed.substring(0, maxLength);
     }
 }
-
 

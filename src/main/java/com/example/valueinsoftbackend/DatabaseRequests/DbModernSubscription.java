@@ -21,6 +21,9 @@ import java.util.Map;
 @Repository
 public class DbModernSubscription {
 
+    public record PendingSubscription(long branchSubscriptionId, boolean created) {
+    }
+
     private static final RowMapper<AppModelSubscription> SUBSCRIPTION_ROW_MAPPER = (rs, rowNum) ->
             new AppModelSubscription(
                     rs.getInt("subscription_id"),
@@ -147,6 +150,39 @@ public class DbModernSubscription {
                                          Date startDate,
                                          Date endDate,
                                          String createdBy) {
+        return ensurePendingBranchSubscription(
+                billingAccountId,
+                tenantId,
+                branchId,
+                priceCode,
+                unitAmount,
+                startDate,
+                endDate,
+                createdBy
+        ).branchSubscriptionId();
+    }
+
+    public PendingSubscription ensurePendingBranchSubscription(long billingAccountId,
+                                                               int tenantId,
+                                                               int branchId,
+                                                               String priceCode,
+                                                               BigDecimal unitAmount,
+                                                               Date startDate,
+                                                               Date endDate,
+                                                               String createdBy) {
+        TenantSqlIdentifiers.requirePositive(branchId, "branchId");
+        MapSqlParameterSource lockParameters = new MapSqlParameterSource().addValue("branchId", branchId);
+        namedParameterJdbcTemplate.queryForObject(
+                "SELECT pg_advisory_xact_lock(215, :branchId)",
+                lockParameters,
+                (rs, rowNum) -> Boolean.TRUE
+        );
+
+        Long existing = findPendingBranchSubscriptionId(branchId);
+        if (existing != null) {
+            return new PendingSubscription(existing, false);
+        }
+
         String sql = "INSERT INTO public.branch_subscriptions " +
                 "(billing_account_id, branch_id, tenant_id, price_code, status, unit_amount, start_date, current_period_start, current_period_end, metadata_json) " +
                 "VALUES (:billingAccountId, :branchId, :tenantId, :priceCode, :status, :unitAmount, :startDate, :currentPeriodStart, :currentPeriodEnd, CAST(:metadataJson AS jsonb))";
@@ -171,7 +207,20 @@ public class DbModernSubscription {
         if (key == null) {
             throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "BRANCH_SUBSCRIPTION_CREATE_FAILED", "Branch subscription could not be created");
         }
-        return key.longValue();
+        return new PendingSubscription(key.longValue(), true);
+    }
+
+    public Long findPendingBranchSubscriptionId(int branchId) {
+        TenantSqlIdentifiers.requirePositive(branchId, "branchId");
+        List<Long> ids = namedParameterJdbcTemplate.query(
+                "SELECT branch_subscription_id " +
+                        "FROM public.branch_subscriptions " +
+                        "WHERE branch_id = :branchId AND lower(status) = 'pending_payment' " +
+                        "ORDER BY created_at DESC, branch_subscription_id DESC LIMIT 1",
+                new MapSqlParameterSource().addValue("branchId", branchId),
+                (rs, rowNum) -> rs.getLong("branch_subscription_id")
+        );
+        return ids.isEmpty() ? null : ids.get(0);
     }
 
     private String modernSubscriptionContextSql() {

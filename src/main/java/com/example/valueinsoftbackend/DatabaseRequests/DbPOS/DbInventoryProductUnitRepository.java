@@ -4,6 +4,8 @@ import com.example.valueinsoftbackend.Model.Inventory.ProductUnit;
 import com.example.valueinsoftbackend.Model.Inventory.ProductUnitStatus;
 import com.example.valueinsoftbackend.Model.Inventory.TrackingType;
 import com.example.valueinsoftbackend.util.TenantSqlIdentifiers;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
@@ -20,6 +22,8 @@ import java.util.Optional;
 
 @Repository
 public class DbInventoryProductUnitRepository {
+
+    private static final ObjectMapper JSON_MAPPER = new ObjectMapper();
 
     private static final RowMapper<ProductUnit> PRODUCT_UNIT_ROW_MAPPER = (rs, rowNum) -> new ProductUnit(
             rs.getLong("product_unit_id"),
@@ -50,7 +54,11 @@ public class DbInventoryProductUnitRepository {
             rs.getTimestamp("status_updated_at"),
             rs.getTimestamp("created_at"),
             rs.getTimestamp("updated_at"),
-            rs.getLong("version")
+            rs.getLong("version"),
+            rs.getString("template_key_override"),
+            readJsonObject(rs, "attribute_overrides"),
+            rs.getString("template_override_updated_by"),
+            rs.getTimestamp("template_override_updated_at")
     );
 
     private final NamedParameterJdbcTemplate jdbcTemplate;
@@ -66,13 +74,17 @@ public class DbInventoryProductUnitRepository {
                     imei, serial_number, status, condition_code, condition_notes, acquisition_cost, supplier_id,
                     source_party_type, source_client_id,
                     purchase_reference_type, purchase_reference_id, purchase_line_id,
-                    received_at, status_updated_at, created_at, updated_at, version
+                    received_at, status_updated_at, created_at, updated_at, version,
+                    template_key_override, attribute_overrides,
+                    template_override_updated_by, template_override_updated_at
                 ) VALUES (
                     :companyId, :branchId, :productId, :trackingType, :unitIdentifier,
                     :imei, :serialNumber, :status, :conditionCode, :conditionNotes, :acquisitionCost, :supplierId,
                     :sourcePartyType, :sourceClientId,
                     :purchaseReferenceType, :purchaseReferenceId, :purchaseLineId,
-                    :receivedAt, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0
+                    :receivedAt, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0,
+                    :templateKeyOverride, CAST(:attributeOverrides AS jsonb),
+                    :templateOverrideUpdatedBy, :templateOverrideUpdatedAt
                 )
                 """.formatted(TenantSqlIdentifiers.inventoryProductUnitTable(productUnit.getCompanyId()));
 
@@ -279,6 +291,10 @@ public class DbInventoryProductUnitRepository {
                     purchase_reference_type = :purchaseReferenceType,
                     purchase_reference_id = :purchaseReferenceId,
                     purchase_line_id = :purchaseLineId,
+                    template_key_override = :templateKeyOverride,
+                    attribute_overrides = CAST(:attributeOverrides AS jsonb),
+                    template_override_updated_by = :templateOverrideUpdatedBy,
+                    template_override_updated_at = :templateOverrideUpdatedAt,
                     sale_order_id = NULL,
                     sale_order_detail_id = NULL,
                     customer_id = NULL,
@@ -358,6 +374,74 @@ public class DbInventoryProductUnitRepository {
                 .addValue("companyId", companyId)
                 .addValue("productUnitId", productUnitId)
                 .addValue("conditionCode", conditionCode));
+    }
+
+    public int updateUnitTemplateOverride(long companyId,
+                                          long branchId,
+                                          long productId,
+                                          long productUnitId,
+                                          long expectedVersion,
+                                          String templateKeyOverride,
+                                          String attributeOverridesJson,
+                                          String actorName) {
+        String sql = """
+                UPDATE %s
+                SET template_key_override = :templateKeyOverride,
+                    attribute_overrides = CAST(:attributeOverrides AS jsonb),
+                    template_override_updated_by = :actorName,
+                    template_override_updated_at = CURRENT_TIMESTAMP,
+                    updated_at = CURRENT_TIMESTAMP,
+                    version = version + 1
+                WHERE company_id = :companyId
+                  AND branch_id = :branchId
+                  AND product_id = :productId
+                  AND product_unit_id = :productUnitId
+                  AND status = 'AVAILABLE'
+                  AND version = :expectedVersion
+                """.formatted(TenantSqlIdentifiers.inventoryProductUnitTable(companyId));
+        return jdbcTemplate.update(sql, new MapSqlParameterSource()
+                .addValue("companyId", companyId)
+                .addValue("branchId", branchId)
+                .addValue("productId", productId)
+                .addValue("productUnitId", productUnitId)
+                .addValue("expectedVersion", expectedVersion)
+                .addValue("templateKeyOverride", templateKeyOverride)
+                .addValue("attributeOverrides", attributeOverridesJson)
+                .addValue("actorName", actorName));
+    }
+
+    public void insertTemplateOverrideAudit(long companyId,
+                                            long branchId,
+                                            long productId,
+                                            long productUnitId,
+                                            String oldTemplateKeyOverride,
+                                            String newTemplateKeyOverride,
+                                            String oldAttributeOverridesJson,
+                                            String newAttributeOverridesJson,
+                                            String actorName) {
+        String sql = """
+                INSERT INTO %s (
+                    company_id, branch_id, product_id, product_unit_id,
+                    old_template_key_override, new_template_key_override,
+                    old_attribute_overrides, new_attribute_overrides,
+                    actor_name, created_at
+                ) VALUES (
+                    :companyId, :branchId, :productId, :productUnitId,
+                    :oldTemplateKeyOverride, :newTemplateKeyOverride,
+                    CAST(:oldAttributeOverrides AS jsonb), CAST(:newAttributeOverrides AS jsonb),
+                    :actorName, CURRENT_TIMESTAMP
+                )
+                """.formatted(TenantSqlIdentifiers.inventoryUnitTemplateAuditTable(companyId));
+        jdbcTemplate.update(sql, new MapSqlParameterSource()
+                .addValue("companyId", companyId)
+                .addValue("branchId", branchId)
+                .addValue("productId", productId)
+                .addValue("productUnitId", productUnitId)
+                .addValue("oldTemplateKeyOverride", oldTemplateKeyOverride)
+                .addValue("newTemplateKeyOverride", newTemplateKeyOverride)
+                .addValue("oldAttributeOverrides", oldAttributeOverridesJson)
+                .addValue("newAttributeOverrides", newAttributeOverridesJson)
+                .addValue("actorName", actorName));
     }
 
     public void insertConditionAudit(long companyId,
@@ -484,11 +568,30 @@ public class DbInventoryProductUnitRepository {
                 .addValue("purchaseReferenceType", productUnit.getPurchaseReferenceType())
                 .addValue("purchaseReferenceId", productUnit.getPurchaseReferenceId())
                 .addValue("purchaseLineId", productUnit.getPurchaseLineId())
-                .addValue("receivedAt", receivedAt);
+                .addValue("receivedAt", receivedAt)
+                .addValue("templateKeyOverride", productUnit.getTemplateKeyOverride())
+                .addValue("attributeOverrides", productUnit.getAttributeOverrides() == null
+                        ? "{}"
+                        : productUnit.getAttributeOverrides().toString())
+                .addValue("templateOverrideUpdatedBy", productUnit.getTemplateOverrideUpdatedBy())
+                .addValue("templateOverrideUpdatedAt", productUnit.getTemplateOverrideUpdatedAt());
     }
 
     private static Long getLongOrNull(ResultSet rs, String columnName) throws SQLException {
         long value = rs.getLong(columnName);
         return rs.wasNull() ? null : value;
+    }
+
+    private static JsonNode readJsonObject(ResultSet rs, String columnName) throws SQLException {
+        String value = rs.getString(columnName);
+        if (value == null || value.isBlank()) {
+            return JSON_MAPPER.createObjectNode();
+        }
+        try {
+            JsonNode parsed = JSON_MAPPER.readTree(value);
+            return parsed != null && parsed.isObject() ? parsed : JSON_MAPPER.createObjectNode();
+        } catch (Exception exception) {
+            throw new SQLException("Invalid JSON object in " + columnName, exception);
+        }
     }
 }

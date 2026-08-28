@@ -2,12 +2,13 @@ package com.example.valueinsoftbackend.ai.sql;
 
 import com.example.valueinsoftbackend.ai.config.AiProperties;
 import com.example.valueinsoftbackend.util.TenantSqlIdentifiers;
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
-import java.time.Duration;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -15,7 +16,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 
 @Service
 @Slf4j
@@ -42,11 +42,18 @@ public class AiSchemaMetadataService {
 
     private final JdbcTemplate jdbcTemplate;
     private final AiProperties properties;
-    private final Map<String, CachedSchema> cache = new ConcurrentHashMap<>();
+    private final Cache<String, List<TableSummary>> cache;
 
-    public AiSchemaMetadataService(JdbcTemplate jdbcTemplate, AiProperties properties) {
+    public AiSchemaMetadataService(JdbcTemplate jdbcTemplate,
+                                   AiProperties properties,
+                                   @Value("${vls.ai.schema-cache-maximum-entries:256}") int maximumEntries) {
         this.jdbcTemplate = jdbcTemplate;
         this.properties = properties;
+        this.cache = Caffeine.newBuilder()
+                .maximumSize(Math.max(1, maximumEntries))
+                .expireAfterWrite(java.time.Duration.ofMinutes(Math.max(1, properties.getCacheTtlMinutes())))
+                .recordStats()
+                .build();
     }
 
     public String compactPromptCatalog(long companyId, Long branchId, String question) {
@@ -93,14 +100,7 @@ public class AiSchemaMetadataService {
 
     private List<TableSummary> getSchema(long companyId, Long branchId) {
         String key = companyId + ":" + (branchId == null ? "all" : branchId);
-        CachedSchema cached = cache.get(key);
-        if (cached != null && Duration.between(cached.refreshedAt(), Instant.now()).toMinutes() < Math.max(1, properties.getCacheTtlMinutes())) {
-            return cached.tables();
-        }
-
-        List<TableSummary> tables = loadSchema(companyId, branchId);
-        cache.put(key, new CachedSchema(Instant.now(), tables));
-        return tables;
+        return cache.get(key, ignored -> List.copyOf(loadSchema(companyId, branchId)));
     }
 
     private List<TableSummary> loadSchema(long companyId, Long branchId) {
@@ -218,7 +218,9 @@ public class AiSchemaMetadataService {
         return value == null ? "" : value.replace("\"", "").toLowerCase(Locale.ROOT);
     }
 
-    private record CachedSchema(Instant refreshedAt, List<TableSummary> tables) {
+    long cachedSchemaCount() {
+        cache.cleanUp();
+        return cache.estimatedSize();
     }
 
     private record TableSummary(String schema, String tableName, String alias, String businessMeaning, List<ColumnSummary> columns) {

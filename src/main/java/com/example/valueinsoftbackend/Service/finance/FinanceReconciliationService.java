@@ -479,18 +479,21 @@ public class FinanceReconciliationService {
         FinanceReconciliationRunItem run = requireRun(companyId, item.getReconciliationRunId());
         authorizeEdit(authenticatedName, companyId, run.getBranchId());
 
+        if (file == null || file.isEmpty()) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "FINANCE_RECONCILIATION_PROOF_REQUIRED", "Proof file is required");
+        }
         if (file.getSize() > 1024 * 1024) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "FINANCE_RECONCILIATION_PROOF_TOO_LARGE", "Max 1MB");
         }
 
-        String contentType = file.getContentType();
+        String contentType = file.getContentType() == null ? "application/octet-stream" : file.getContentType();
         String extension = contentType.contains("pdf") ? "pdf" : "jpg";
         String fileKey = String.format(java.util.Locale.ROOT, "finance/reconciliation/%d/%s/%s/%s.%s",
                 companyId, reconciliationRunId, reconciliationItemId, UUID.randomUUID(), extension);
 
-        try {
+        try (var input = file.getInputStream()) {
             // Internal upload to S3
-            storageService.uploadFile(fileKey, file.getBytes(), contentType);
+            storageService.uploadFile(fileKey, input, file.getSize(), contentType);
             
             // Resolve actual user ID for the foreign key
             Integer actorUserId = financeAuditService.resolveActorUserId(authenticatedName);

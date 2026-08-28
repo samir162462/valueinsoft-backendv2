@@ -48,19 +48,21 @@ class ReportSqlCompilerTest {
     // Fixtures
     // -----------------------------------------------------------------
 
+    // Trailing nulls are drillReportKey / drillFilterKey — no drill link in
+    // these fixtures.
     private ReportField dimension(String key, String expr, boolean defaultGroup) {
         return new ReportField(key, FieldRole.DIMENSION, "label." + key, expr, "text", null, null,
-                defaultGroup, false, true, true, false, null, 10);
+                defaultGroup, false, true, true, false, null, null, 10);
     }
 
     private ReportField attribute(String key, String expr) {
         return new ReportField(key, FieldRole.ATTRIBUTE, "label." + key, expr, "text", null, null,
-                false, false, true, false, false, null, 20);
+                false, false, true, false, false, null, null, 20);
     }
 
     private ReportField measure(String key, String expr, String aggregation) {
         return new ReportField(key, FieldRole.MEASURE, "label." + key, expr, "money", aggregation, "money",
-                false, true, true, true, true, null, 30);
+                false, true, true, true, true, null, null, 30);
     }
 
     private ReportDefinition definition(List<ReportField> fields, List<ReportFilter> filters) {
@@ -71,7 +73,8 @@ class ReportSqlCompilerTest {
                 true, 400, 500, 20000, 300, null, null, 10, "active", 1,
                 fields, filters,
                 Map.of(SourceMode.FACT, new ReportSource(SourceMode.FACT,
-                        "{{schema}}.rpt_fact_sales_line_daily f", null, "f.sale_date", "f.branch_id", false)));
+                        "{{schema}}.rpt_fact_sales_line_daily f", null, "f.sale_date", "f.branch_id",
+                        false, "tenant", null)));
     }
 
     /** A source whose NULL branch means "company level", like the general ledger. */
@@ -86,7 +89,24 @@ class ReportSqlCompilerTest {
                 true, 400, 500, 20000, 300, null, null, 10, "active", 1,
                 fields, List.of(),
                 Map.of(SourceMode.LIVE, new ReportSource(SourceMode.LIVE,
-                        "{{schema}}.rpt_gl_line g", null, "g.gl_date", "g.branch_id", true)));
+                        "{{schema}}.rpt_gl_line g", null, "g.gl_date", "g.branch_id",
+                        true, "tenant", null)));
+    }
+
+    /** A source over a public table keyed by company_id rather than by schema. */
+    private ReportDefinition companyScopedDefinition() {
+        List<ReportField> fields = List.of(
+                dimension("report_key", "l.report_key", true),
+                measure("runs", "l.execution_id", "count"));
+        return new ReportDefinition(
+                "ops.test", "reporting", "reporting_advanced", "reports.operations.view", "operations",
+                "t", "d", "tabular", SourceMode.LIVE, "company", PlanMode.BASIC, ViewMode.LIST,
+                true, true, true, true, true, false,
+                true, 400, 500, 20000, 300, null, null, 10, "active", 1,
+                fields, List.of(),
+                Map.of(SourceMode.LIVE, new ReportSource(SourceMode.LIVE,
+                        "public.report_execution_log l", null, "l.executed_at", null,
+                        false, "company", "l.company_id")));
     }
 
     private ReportDefinition standardDefinition() {
@@ -170,6 +190,26 @@ class ReportSqlCompilerTest {
         assertFalse(compiled.sql().contains("IS NULL"),
                 "A branch manager must not see company-level journal lines");
         assertTrue(compiled.sql().contains("g.branch_id IN (:__scopeBranchIds)"));
+    }
+
+    @Test
+    @DisplayName("a company-keyed source is isolated by company_id, not by branch")
+    void companyScopedSourceUsesCompanyPredicate() {
+        CompiledReport compiled = compiler.compile(
+                companyScopedDefinition(), request(Map.of(), null, null, null), scope(List.of(11, 22)));
+
+        // Public operations tables have no tenant schema and no branch column.
+        // The company predicate IS the tenant boundary here, so its absence
+        // would expose every tenant's rows.
+        assertTrue(compiled.sql().contains("l.company_id = :__scopeCompanyId"),
+                "A company-keyed source must carry the company predicate");
+        assertEquals(42, compiled.parameters().getValue("__scopeCompanyId"));
+
+        assertFalse(compiled.sql().contains("__scopeBranchIds"),
+                "A company-keyed source has no branch column to filter on");
+        assertFalse(compiled.sql().contains("{{schema}}"));
+        assertFalse(compiled.sql().contains("c_42."),
+                "A public table must not be schema-qualified with the tenant schema");
     }
 
     @Test

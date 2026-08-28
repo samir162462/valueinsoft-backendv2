@@ -66,6 +66,9 @@ class DbInventoryProductQueryGatewayTest {
         MapSqlParameterSource parameters = parameterCaptor.getValue();
         assertTrue(sql.contains("p.sku ILIKE :query"));
         assertTrue(sql.contains("unit_search.imei ILIKE :query"));
+        assertTrue(sql.contains("COALESCE(NULLIF(imei, ''), NULLIF(serial_number, ''), unit_identifier)"));
+        assertTrue(sql.contains("ARRAY_AGG(COALESCE(unit.supplier_id, 0)::bigint ORDER BY product_unit_id) FILTER (WHERE status = 'AVAILABLE')"));
+        assertTrue(sql.contains("ARRAY_AGG(COALESCE(unit_supplier.\"SupplierName\", '') ORDER BY product_unit_id) FILTER (WHERE status = 'AVAILABLE')"));
         assertTrue(sql.contains("AS \"availableQuantity\""));
         assertTrue(sql.contains("AS \"forecastQuantity\""));
         assertTrue(sql.contains("AS \"marginPct\""));

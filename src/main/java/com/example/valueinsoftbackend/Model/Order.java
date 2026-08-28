@@ -27,6 +27,8 @@ public class Order {
     String receivablePartyType;
     Integer receivableSupplierId;
     String idempotencyKey;
+    /** Client-asserted originating shift; validated, never persisted as the binding. */
+    Integer expectedShiftId;
     String receiptNumber;
     ArrayList<OrderDetails> orderDetails;
 
@@ -223,6 +225,8 @@ public class Order {
 
     public String getIdempotencyKey() { return idempotencyKey; }
     public void setIdempotencyKey(String idempotencyKey) { this.idempotencyKey = idempotencyKey; }
+    public Integer getExpectedShiftId() { return expectedShiftId; }
+    public void setExpectedShiftId(Integer expectedShiftId) { this.expectedShiftId = expectedShiftId; }
     public String getReceiptNumber() { return receiptNumber; }
     public void setReceiptNumber(String receiptNumber) { this.receiptNumber = receiptNumber; }
 }

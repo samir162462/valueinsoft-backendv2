@@ -22,6 +22,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
+import java.io.ByteArrayInputStream;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.sql.Timestamp;
 import java.time.format.DateTimeFormatter;
@@ -32,6 +34,12 @@ import java.util.Objects;
 
 @Service
 public class ProductCatalogExportService {
+
+    private static final int[] EXPORT_COLUMN_WIDTHS = {
+            12, 30, 24, 18, 20, 12, 18, 16, 14, 12, 15, 15, 15, 22, 20, 16, 18, 28
+    };
+    private static final byte[] TAJAWAL_REGULAR = loadFont("/fonts/Tajawal-Regular.ttf");
+    private static final byte[] TAJAWAL_BOLD = loadFont("/fonts/Tajawal-Bold.ttf");
 
     private static final String[] HEADERS = {
             "Product Id",
@@ -83,7 +91,7 @@ public class ProductCatalogExportService {
     public ProductCatalogExportService(ProductService productService,
                                        AuthorizationService authorizationService,
                                        @Value("${inventory.catalog.export.max-rows:50000}") int exportMaxRows,
-                                       @Value("${inventory.catalog.export.pdf.max-rows:5000}") int pdfMaxRows) {
+                                       @Value("${inventory.catalog.export.pdf.max-rows:1000}") int pdfMaxRows) {
         this.productService = productService;
         this.authorizationService = authorizationService;
         this.exportMaxRows = Math.max(exportMaxRows, 100);
@@ -91,7 +99,7 @@ public class ProductCatalogExportService {
     }
 
     public void writeExcel(String authenticatedName, ProductCatalogExportRequest request, OutputStream outputStream) throws IOException {
-        List<Product> products = loadProducts(authenticatedName, request);
+        List<Product> products = loadProducts(authenticatedName, request, exportMaxRows);
         boolean isArabic = request.getLocale() != null && request.getLocale().startsWith("ar");
         boolean isRtl = "rtl".equalsIgnoreCase(request.getDirection());
         String[] currentHeaders = isArabic ? ARABIC_HEADERS : HEADERS;
@@ -150,10 +158,7 @@ public class ProductCatalogExportService {
                 writeProductRow(sheet.createRow(rowIndex++), product);
             }
 
-            for (int columnIndex = 0; columnIndex < currentHeaders.length; columnIndex++) {
-                sheet.trackColumnForAutoSizing(columnIndex);
-                sheet.autoSizeColumn(columnIndex);
-            }
+            applyFixedColumnWidths(sheet);
 
 
             workbook.write(outputStream);
@@ -162,7 +167,7 @@ public class ProductCatalogExportService {
     }
 
     public void writePdf(String authenticatedName, ProductCatalogExportRequest request, OutputStream outputStream) throws IOException {
-        List<Product> products = loadProducts(authenticatedName, request);
+        List<Product> products = loadProducts(authenticatedName, request, pdfMaxRows + 1);
         if (products.size() > pdfMaxRows) {
             throw new ApiException(
                     HttpStatus.UNPROCESSABLE_ENTITY,
@@ -173,17 +178,13 @@ public class ProductCatalogExportService {
 
         PdfRendererBuilder builder = new PdfRendererBuilder();
         builder.useFastMode();
-        try {
-            byte[] tajawalRegular = getClass().getResourceAsStream("/fonts/Tajawal-Regular.ttf").readAllBytes();
-            builder.useFont(() -> new java.io.ByteArrayInputStream(tajawalRegular), "Tajawal", 400, com.openhtmltopdf.outputdevice.helper.BaseRendererBuilder.FontStyle.NORMAL, true);
-        } catch (Exception e) {
-            System.err.println("Failed to load Tajawal-Regular.ttf: " + e.getMessage());
+        if (TAJAWAL_REGULAR.length > 0) {
+            builder.useFont(() -> new ByteArrayInputStream(TAJAWAL_REGULAR), "Tajawal", 400,
+                    com.openhtmltopdf.outputdevice.helper.BaseRendererBuilder.FontStyle.NORMAL, true);
         }
-        try {
-            byte[] tajawalBold = getClass().getResourceAsStream("/fonts/Tajawal-Bold.ttf").readAllBytes();
-            builder.useFont(() -> new java.io.ByteArrayInputStream(tajawalBold), "Tajawal", 700, com.openhtmltopdf.outputdevice.helper.BaseRendererBuilder.FontStyle.NORMAL, true);
-        } catch (Exception e) {
-            System.err.println("Failed to load Tajawal-Bold.ttf: " + e.getMessage());
+        if (TAJAWAL_BOLD.length > 0) {
+            builder.useFont(() -> new ByteArrayInputStream(TAJAWAL_BOLD), "Tajawal", 700,
+                    com.openhtmltopdf.outputdevice.helper.BaseRendererBuilder.FontStyle.NORMAL, true);
         }
 
         builder.useUnicodeBidiSplitter(new com.openhtmltopdf.bidi.support.ICUBidiSplitter.ICUBidiSplitterFactory());
@@ -194,7 +195,9 @@ public class ProductCatalogExportService {
         builder.run();
     }
 
-    private List<Product> loadProducts(String authenticatedName, ProductCatalogExportRequest request) {
+    private List<Product> loadProducts(String authenticatedName,
+                                       ProductCatalogExportRequest request,
+                                       int maxRows) {
         authorizationService.assertAuthenticatedCapability(
                 authenticatedName,
                 request.getCompanyId(),
@@ -214,14 +217,14 @@ public class ProductCatalogExportService {
                     String.valueOf(request.getBranchId()),
                     request.getCompanyId(),
                     request.getProductFilter(),
-                    new PageHandler("productId", 1, exportMaxRows)
+                    new PageHandler("productId", 1, maxRows)
             ));
             case "comName" -> pagedProducts(productService.searchProductsByCompanyName(
                     normalizedText(request),
                     String.valueOf(request.getBranchId()),
                     request.getCompanyId(),
                     request.getProductFilter(),
-                    new PageHandler("productId", 1, exportMaxRows)
+                    new PageHandler("productId", 1, maxRows)
             ));
             case "Barcode" -> productService.getProductsByBarcode(
                     normalizedText(request),
@@ -231,12 +234,29 @@ public class ProductCatalogExportService {
             case "allData" -> productService.getProductsAllRange(
                     String.valueOf(request.getBranchId()),
                     request.getCompanyId(),
-                    request.getProductFilter()
+                    request.getProductFilter(),
+                    maxRows,
+                    request.getBusinessLineKey(),
+                    request.getTemplateKey()
             );
             default -> throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_PRODUCT_EXPORT_SEARCH_TYPE", "Search type is not supported for inventory export");
         };
 
         return applyUiFilters(products, request);
+    }
+
+    private void applyFixedColumnWidths(SXSSFSheet sheet) {
+        for (int columnIndex = 0; columnIndex < EXPORT_COLUMN_WIDTHS.length; columnIndex++) {
+            sheet.setColumnWidth(columnIndex, Math.min(255, EXPORT_COLUMN_WIDTHS[columnIndex]) * 256);
+        }
+    }
+
+    private static byte[] loadFont(String resourcePath) {
+        try (InputStream input = ProductCatalogExportService.class.getResourceAsStream(resourcePath)) {
+            return input == null ? new byte[0] : input.readAllBytes();
+        } catch (IOException ignored) {
+            return new byte[0];
+        }
     }
 
     private List<Product> applyUiFilters(List<Product> products, ProductCatalogExportRequest request) {

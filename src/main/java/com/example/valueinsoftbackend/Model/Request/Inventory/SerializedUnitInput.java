@@ -1,13 +1,14 @@
 package com.example.valueinsoftbackend.Model.Request.Inventory;
 
 import jakarta.validation.constraints.Size;
-import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+import java.util.HashMap;
+import java.util.Map;
+
 @Data
 @NoArgsConstructor
-@AllArgsConstructor
 public class SerializedUnitInput {
     @Size(max = 100)
     private String unitIdentifier;
@@ -20,4 +21,16 @@ public class SerializedUnitInput {
 
     @Size(max = 30)
     private String conditionCode;
+
+    @Size(max = 80)
+    private String templateKeyOverride;
+
+    private Map<String, Object> attributeOverrides = new HashMap<>();
+
+    public SerializedUnitInput(String unitIdentifier, String imei, String serialNumber, String conditionCode) {
+        this.unitIdentifier = unitIdentifier;
+        this.imei = imei;
+        this.serialNumber = serialNumber;
+        this.conditionCode = conditionCode;
+    }
 }

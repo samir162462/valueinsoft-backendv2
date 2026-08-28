@@ -4,6 +4,8 @@ import com.example.valueinsoftbackend.Model.Request.Inventory.InventoryAdjustmen
 import com.example.valueinsoftbackend.Model.Response.Inventory.InventoryAdjustmentResponse;
 import com.example.valueinsoftbackend.Service.inventory.InventoryAdjustmentService;
 import com.example.valueinsoftbackend.Service.security.AuthorizationService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -17,7 +19,8 @@ import java.security.Principal;
 
 @RestController
 @Validated
-@RequestMapping("/api/inventory/adjustments")
+@RequestMapping({"/api/inventory/adjustments", "/api/v2/inventory/adjustments"})
+@Tag(name = "Inventory API v2", description = "Idempotent stock adjustment commands")
 public class InventoryAdjustmentController {
 
     private final InventoryAdjustmentService adjustmentService;
@@ -30,6 +33,7 @@ public class InventoryAdjustmentController {
     }
 
     @PostMapping
+    @Operation(summary = "Create an idempotent inventory adjustment")
     public ResponseEntity<InventoryAdjustmentResponse> adjust(
             @Valid @RequestBody InventoryAdjustmentRequest request,
             Principal principal) {

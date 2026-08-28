@@ -49,6 +49,16 @@ public class ReportAccessService {
     /** Opening the catalog at all. */
     public static final String CATALOG_CAPABILITY = "reports.catalog.view";
 
+    /**
+     * Being shown an AI interpretation of a report (V210).
+     *
+     * <p>Separate from the report's own capability on purpose. Reading the
+     * numbers and being handed a machine's reading of them are different
+     * permissions, and narrative generation costs money per call — an operator
+     * needs to be able to grant the reports without granting the spend.
+     */
+    public static final String NARRATIVE_CAPABILITY = "reports.narrative.view";
+
     private final AuthorizationService authorizationService;
     private final AuthenticatedEffectiveConfigurationService configurationService;
     private final TenantScopeGuard tenantScopeGuard;
@@ -120,6 +130,28 @@ public class ReportAccessService {
         }
         return authorizationService.hasAuthenticatedCapability(
                 authenticatedName, companyId, null, definition.capabilityKey());
+    }
+
+    /**
+     * The extra gate in front of a narrative.
+     *
+     * <p>Called <em>after</em> {@link #authorizeRun}, never instead of it: a
+     * narrative is generated from a report result, so the caller must already
+     * have been entitled to that result. This only adds the question "may this
+     * user be shown an AI reading of it?", and refusing here must not reveal
+     * anything about data the user could not otherwise see.
+     */
+    public void assertNarrativeAccess(String authenticatedName, int companyId, ReportDefinition definition) {
+        authorizationService.assertAuthenticatedCapability(
+                authenticatedName, companyId, null, NARRATIVE_CAPABILITY);
+
+        if (!definition.supportsNarrative()) {
+            // Not a permission failure. Some reports are row-level registers
+            // where a summary restates the totals row and teaches people the
+            // button is noise (see V210).
+            throw new ApiException(HttpStatus.BAD_REQUEST, "REPORT_NARRATIVE_UNSUPPORTED",
+                    "This report does not support narrative summaries");
+        }
     }
 
     public TenantScopeGuard.ResolvedTenantScope requireCatalogAccess(String authenticatedName,
@@ -294,5 +326,42 @@ public class ReportAccessService {
 
     /** A tenant's commercial entitlement for one reporting feature module. */
     public record PlanEntitlement(boolean enabled, PlanMode mode, String limitsJson) {
+
+        /**
+         * Reads a numeric cap out of the policy's {@code limits} jsonb, e.g.
+         * {@code max_rows} or {@code max_export_rows}.
+         *
+         * <p>Parsed leniently on purpose: a malformed or missing limits payload
+         * must fall back to the caller's default rather than break every report
+         * for that tenant. Deliberately not a full JSON parse — this runs on
+         * every report execution and the shape is a flat object of integers
+         * written by a Flyway migration, not arbitrary client input.
+         */
+        public Integer intLimit(String key) {
+            if (limitsJson == null || limitsJson.isBlank() || key == null) {
+                return null;
+            }
+            try {
+                int keyIndex = limitsJson.indexOf('"' + key + '"');
+                if (keyIndex < 0) {
+                    return null;
+                }
+                int colon = limitsJson.indexOf(':', keyIndex);
+                if (colon < 0) {
+                    return null;
+                }
+                int cursor = colon + 1;
+                while (cursor < limitsJson.length() && Character.isWhitespace(limitsJson.charAt(cursor))) {
+                    cursor++;
+                }
+                int start = cursor;
+                while (cursor < limitsJson.length() && Character.isDigit(limitsJson.charAt(cursor))) {
+                    cursor++;
+                }
+                return cursor > start ? Integer.parseInt(limitsJson.substring(start, cursor)) : null;
+            } catch (RuntimeException e) {
+                return null;
+            }
+        }
     }
 }

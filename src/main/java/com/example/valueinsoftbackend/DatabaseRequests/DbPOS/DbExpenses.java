@@ -5,16 +5,11 @@ import com.example.valueinsoftbackend.Model.Expenses;
 import com.example.valueinsoftbackend.Model.Sales.ExpensesSum;
 import com.example.valueinsoftbackend.util.TenantSqlIdentifiers;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.context.annotation.Lazy;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
 
-import org.springframework.jdbc.BadSqlGrammarException;
-import org.springframework.transaction.annotation.Propagation;
-import org.springframework.transaction.annotation.Transactional;
 import java.sql.Timestamp;
 import java.util.List;
 
@@ -75,20 +70,13 @@ public class DbExpenses {
     );
 
     private final JdbcTemplate jdbcTemplate;
-    private DbExpenses self;
 
     public DbExpenses(JdbcTemplate jdbcTemplate) {
         this.jdbcTemplate = jdbcTemplate;
     }
 
-    @Autowired
-    public void setSelf(@Lazy DbExpenses self) {
-        this.self = self;
-    }
-
     public List<Expenses> getAllExpensesItems(int branchId, int companyId, boolean isStatic) {
         TenantSqlIdentifiers.requirePositive(branchId, "branchId");
-        self.provisionExpenseTables(companyId);
         String sql = "SELECT \"eId\", type, amount::money::numeric AS amount, \"time\", \"branchId\", \"user\", name, period, " +
                 "expense_account_id, payment_account_id, posted_journal_entry_id " +
                 "FROM " + TenantSqlIdentifiers.expensesTable(companyId, isStatic) + " WHERE \"branchId\" = ?";
@@ -97,7 +85,6 @@ public class DbExpenses {
 
     public List<com.example.valueinsoftbackend.Model.ExpensesStatic> getAllStaticExpenses(int branchId, int companyId) {
         TenantSqlIdentifiers.requirePositive(branchId, "branchId");
-        self.provisionExpenseTables(companyId);
         String sql = "SELECT \"eId\", type, amount::money::numeric AS amount, \"time\", \"branchId\", \"user\", name, period, " +
                 "expense_account_id, payment_account_id, posted_journal_entry_id, " +
                 "last_posted_date, next_due_date, auto_post_enabled " +
@@ -106,7 +93,6 @@ public class DbExpenses {
     }
 
     public com.example.valueinsoftbackend.Model.ExpensesStatic getStaticExpenseById(int companyId, int branchId, int eId) {
-        self.provisionExpenseTables(companyId);
         String sql = "SELECT \"eId\", type, amount::money::numeric AS amount, \"time\", \"branchId\", \"user\", name, period, " +
                 "expense_account_id, payment_account_id, posted_journal_entry_id, " +
                 "last_posted_date, next_due_date, auto_post_enabled " +
@@ -139,7 +125,6 @@ public class DbExpenses {
     }
 
     public List<com.example.valueinsoftbackend.Model.ExpensesStaticHistory> getStaticExpenseHistory(int companyId, int eId) {
-        self.provisionExpenseTables(companyId);
         String sql = "SELECT id, static_expense_id, due_date, posting_date, amount::money::numeric AS amount, status, expense_id, journal_entry_id, created_at, created_by " +
                 "FROM " + TenantSqlIdentifiers.expensesStaticHistoryTable(companyId) +
                 " WHERE static_expense_id = ? ORDER BY due_date DESC";
@@ -161,7 +146,6 @@ public class DbExpenses {
 
     public String addExpenses(int branchId, int companyId, Expenses expenses, boolean isStatic) {
         TenantSqlIdentifiers.requirePositive(branchId, "branchId");
-        self.provisionExpenseTables(companyId);
         if (isStatic && existsStaticExpense(branchId, companyId, expenses.getName())) {
             throw new ApiException(HttpStatus.CONFLICT, "EXPENSE_NAME_EXISTS", "the Name Exists! => " + expenses.getName());
         }
@@ -204,7 +188,6 @@ public class DbExpenses {
 
     public int addOperationalExpenseAndReturnId(int branchId, int companyId, Expenses expenses) {
         TenantSqlIdentifiers.requirePositive(branchId, "branchId");
-        self.provisionExpenseTables(companyId);
 
         String sql = "INSERT INTO " + TenantSqlIdentifiers.expensesTable(companyId, false) +
                 " (type, amount, \"time\", \"branchId\", \"user\", name, period, expense_account_id, payment_account_id) " +
@@ -290,77 +273,6 @@ public class DbExpenses {
                 " WHERE \"branchId\" = ? AND name = ?)";
         Boolean exists = jdbcTemplate.queryForObject(sql, Boolean.class, branchId, name);
         return Boolean.TRUE.equals(exists);
-    }
-
-    private boolean isRelationNotFound(BadSqlGrammarException e) {
-        String sqlState = e.getSQLException().getSQLState();
-        // 42P01: relation does not exist
-        // 42703: undefined_column (happens when the table exists but column is missing)
-        return "42P01".equals(sqlState) || "42703".equals(sqlState) || (sqlState != null && sqlState.startsWith("42"));
-    }
-
-    public void provisionExpenseTables(int companyId) {
-        String schema = TenantSqlIdentifiers.companySchema(companyId);
-        String owner = "postgres"; // Fallback to default postgres owner
-
-        try {
-            // Ensure tables exist
-            jdbcTemplate.execute(createTableSql(schema, "Expenses", owner));
-            jdbcTemplate.execute(createTableSql(schema, "ExpensesStatic", owner));
-
-            // Ensure columns exist (for existing tables)
-            jdbcTemplate.execute("ALTER TABLE " + schema + ".\"Expenses\" ADD COLUMN IF NOT EXISTS period character varying(20)");
-            jdbcTemplate.execute("ALTER TABLE " + schema + ".\"ExpensesStatic\" ADD COLUMN IF NOT EXISTS period character varying(20)");
-            
-            jdbcTemplate.execute("ALTER TABLE " + schema + ".\"Expenses\" ADD COLUMN IF NOT EXISTS expense_account_id uuid");
-            jdbcTemplate.execute("ALTER TABLE " + schema + ".\"Expenses\" ADD COLUMN IF NOT EXISTS payment_account_id uuid");
-            jdbcTemplate.execute("ALTER TABLE " + schema + ".\"Expenses\" ADD COLUMN IF NOT EXISTS posted_journal_entry_id uuid");
-            
-            jdbcTemplate.execute("ALTER TABLE " + schema + ".\"ExpensesStatic\" ADD COLUMN IF NOT EXISTS expense_account_id uuid");
-            jdbcTemplate.execute("ALTER TABLE " + schema + ".\"ExpensesStatic\" ADD COLUMN IF NOT EXISTS payment_account_id uuid");
-            jdbcTemplate.execute("ALTER TABLE " + schema + ".\"ExpensesStatic\" ADD COLUMN IF NOT EXISTS posted_journal_entry_id uuid");
-
-            // Recurrence columns
-            jdbcTemplate.execute("ALTER TABLE " + schema + ".\"ExpensesStatic\" ADD COLUMN IF NOT EXISTS last_posted_date date");
-            jdbcTemplate.execute("ALTER TABLE " + schema + ".\"ExpensesStatic\" ADD COLUMN IF NOT EXISTS next_due_date date");
-            jdbcTemplate.execute("ALTER TABLE " + schema + ".\"ExpensesStatic\" ADD COLUMN IF NOT EXISTS auto_post_enabled boolean DEFAULT false");
-
-            // History Table
-            String historyTableSql = "CREATE TABLE IF NOT EXISTS " + schema + ".\"ExpensesStaticHistory\" (\n" +
-                    "    id integer NOT NULL GENERATED ALWAYS AS IDENTITY ( INCREMENT 1 START 1 MINVALUE 1 MAXVALUE 2147483647 CACHE 1 ),\n" +
-                    "    static_expense_id integer NOT NULL,\n" +
-                    "    due_date date NOT NULL,\n" +
-                    "    posting_date date NOT NULL,\n" +
-                    "    amount money,\n" +
-                    "    status character varying(20) DEFAULT 'posted',\n" +
-                    "    expense_id integer,\n" +
-                    "    journal_entry_id uuid,\n" +
-                    "    created_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP,\n" +
-                    "    created_by integer,\n" +
-                    "    CONSTRAINT \"ExpensesStaticHistory_pkey\" PRIMARY KEY (id),\n" +
-                    "    CONSTRAINT \"ExpensesStaticHistory_static_fkey\" FOREIGN KEY (static_expense_id) REFERENCES " + schema + ".\"ExpensesStatic\" (\"eId\") ON DELETE CASCADE\n" +
-                    ") TABLESPACE pg_default;";
-            jdbcTemplate.execute(historyTableSql);
-            jdbcTemplate.execute("ALTER TABLE " + schema + ".\"ExpensesStaticHistory\" OWNER to " + owner + ";");
-
-        } catch (Exception e) {
-            // Ignore if already handled
-        }
-    }
-
-    private String createTableSql(String schema, String tableName, String owner) {
-        return "CREATE TABLE IF NOT EXISTS " + schema + ".\"" + tableName + "\" (\n" +
-                "    \"eId\" integer NOT NULL GENERATED ALWAYS AS IDENTITY ( INCREMENT 1 START 1 MINVALUE 1 MAXVALUE 2147483647 CACHE 1 ),\n" +
-                "    type character varying(20) COLLATE pg_catalog.\"default\",\n" +
-                "    amount money,\n" +
-                "    \"time\" timestamp without time zone,\n" +
-                "    \"branchId\" integer,\n" +
-                "    \"user\" character varying(25) COLLATE pg_catalog.\"default\",\n" +
-                "    name character varying(50) COLLATE pg_catalog.\"default\",\n" +
-                "    period character varying(20) COLLATE pg_catalog.\"default\",\n" +
-                "    CONSTRAINT \"" + tableName + "_pkey\" PRIMARY KEY (\"eId\")\n" +
-                ") TABLESPACE pg_default;\n" +
-                "ALTER TABLE " + schema + ".\"" + tableName + "\" OWNER to " + owner + ";";
     }
 
     private String[] parseRange(String timeText) {

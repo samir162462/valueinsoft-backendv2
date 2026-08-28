@@ -1,0 +1,127 @@
+{
+  "environment": "staging",
+  "baseUrlEnv": "VLS_SOAK_BASE_URL",
+  "durationMinutes": 360,
+  "intervalSeconds": 60,
+  "virtualUsersPerShop": 10,
+  "thinkTime": {
+    "minMs": 10000,
+    "maxMs": 30000
+  },
+  "shops": [
+    { "name": "shop-1", "companyId": 1, "branchId": 1, "tokenEnv": "VLS_SOAK_TOKEN_SHOP_1", "orderBodyEnv": "VLS_SOAK_ORDER_BODY_SHOP_1" },
+    { "name": "shop-2", "companyId": 2, "branchId": 2, "tokenEnv": "VLS_SOAK_TOKEN_SHOP_2", "orderBodyEnv": "VLS_SOAK_ORDER_BODY_SHOP_2" },
+    { "name": "shop-3", "companyId": 3, "branchId": 3, "tokenEnv": "VLS_SOAK_TOKEN_SHOP_3", "orderBodyEnv": "VLS_SOAK_ORDER_BODY_SHOP_3" },
+    { "name": "shop-4", "companyId": 4, "branchId": 4, "tokenEnv": "VLS_SOAK_TOKEN_SHOP_4", "orderBodyEnv": "VLS_SOAK_ORDER_BODY_SHOP_4" },
+    { "name": "shop-5", "companyId": 5, "branchId": 5, "tokenEnv": "VLS_SOAK_TOKEN_SHOP_5", "orderBodyEnv": "VLS_SOAK_ORDER_BODY_SHOP_5" }
+  ],
+  "scenarios": [
+    {
+      "name": "product-search",
+      "operation": "normal",
+      "enabled": true,
+      "method": "GET",
+      "path": "/products/search/dir/{{companyId}}/{{branchId}}/a/1",
+      "weight": 35,
+      "expectedStatus": [200],
+      "writesData": false
+    },
+    {
+      "name": "product-names",
+      "operation": "normal",
+      "enabled": true,
+      "method": "GET",
+      "path": "/products/PN/{{companyId}}/{{branchId}}/a",
+      "weight": 20,
+      "expectedStatus": [200],
+      "writesData": false
+    },
+    {
+      "name": "category-catalog",
+      "operation": "normal",
+      "enabled": true,
+      "method": "GET",
+      "path": "/Categories/getCategoryJsonFlat/{{companyId}}/{{branchId}}",
+      "weight": 15,
+      "expectedStatus": [200],
+      "writesData": false
+    },
+    {
+      "name": "branch-dashboard",
+      "operation": "normal",
+      "enabled": true,
+      "method": "POST",
+      "path": "/api/dashboard/branch-summary",
+      "body": { "branchId": "{{branchId}}", "date": "{{today}}", "period": "TODAY" },
+      "weight": 20,
+      "expectedStatus": [200],
+      "writesData": false
+    },
+    {
+      "name": "latest-clients",
+      "operation": "normal",
+      "enabled": true,
+      "method": "GET",
+      "path": "/Client/{{companyId}}/getLatestClients/20/{{branchId}}",
+      "weight": 10,
+      "expectedStatus": [200],
+      "writesData": false
+    },
+    {
+      "name": "pos-order-create",
+      "operation": "normal",
+      "enabled": false,
+      "method": "POST",
+      "path": "/Order/v2/pos/{{companyId}}/orders",
+      "bodyFileEnv": "{{orderBodyEnv}}",
+      "headers": { "Idempotency-Key": "memory-soak-{{requestId}}" },
+      "weight": 2,
+      "expectedStatus": [201],
+      "writesData": true
+    }
+  ],
+  "scheduledScenarios": [
+    {
+      "name": "ten-thousand-row-import-validate",
+      "operation": "import",
+      "enabled": true,
+      "atMinute": 120,
+      "shopIndex": 0,
+      "method": "POST",
+      "path": "/api/v2/inventory/products/import/validate?companyId={{companyId}}&branchId={{branchId}}&mode=ADD_ONLY",
+      "filePathEnv": "VLS_SOAK_IMPORT_FILE",
+      "fileField": "file",
+      "expectedStatus": [200],
+      "timeoutMs": 120000,
+      "writesData": true
+    },
+    {
+      "name": "large-product-xlsx",
+      "operation": "export",
+      "enabled": true,
+      "atMinute": 180,
+      "shopIndex": 0,
+      "method": "POST",
+      "path": "/products/export/excel",
+      "accept": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      "body": { "companyId": "{{companyId}}", "branchId": "{{branchId}}", "searchType": "allData", "text": "" },
+      "expectedStatus": [200],
+      "timeoutMs": 180000,
+      "writesData": false
+    },
+    {
+      "name": "capped-product-pdf",
+      "operation": "export",
+      "enabled": true,
+      "atMinute": 240,
+      "shopIndex": 0,
+      "method": "POST",
+      "path": "/products/export/pdf",
+      "accept": "application/pdf",
+      "body": { "companyId": "{{companyId}}", "branchId": "{{branchId}}", "searchType": "allData", "text": "" },
+      "expectedStatus": [200],
+      "timeoutMs": 180000,
+      "writesData": false
+    }
+  ]
+}

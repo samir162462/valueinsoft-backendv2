@@ -30,6 +30,7 @@ import java.util.List;
 @Slf4j
 public class DbPosProduct {
 
+    private static final int MAX_PLATFORM_DETAIL_ROWS = 1000;
     private static final RowMapper<Product> PRODUCT_ROW_MAPPER = (rs, rowNum) -> {
         Product product = new Product(
                 rs.getInt("productId"),
@@ -64,6 +65,7 @@ public class DbPosProduct {
                 rs.getInt("onlineSortOrder"),
                 rs.getBoolean("onlineActive"),
                 TrackingType.defaultIfNull(TrackingType.valueOf(rs.getString("trackingType"))),
+                rs.getBoolean("trackInventory"),
                 rs.getString("sku"),
                 rs.getString("barcode"),
                 new ArrayList<>(),
@@ -163,6 +165,38 @@ public class DbPosProduct {
         return jdbcTemplate.query(querySpec.dataSql(), querySpec.params(), PRODUCT_ROW_MAPPER);
     }
 
+    public List<Product> getLatestProductsForPlatform(String branchId,
+                                                      int companyId,
+                                                      ProductFilter productFilter,
+                                                      int maxRows) {
+        ProductQuerySpec querySpec = ProductQueryBuilder.buildAllRangeQuery(
+                branchId, companyId, productFilter);
+        MapSqlParameterSource params = querySpec.params().addValue(
+                "platformLimit", Math.max(1, Math.min(maxRows, MAX_PLATFORM_DETAIL_ROWS)));
+        String sql = querySpec.dataSql()
+                + " ORDER BY prod.buying_day DESC NULLS LAST, prod.product_id DESC"
+                + " LIMIT :platformLimit";
+        return jdbcTemplate.query(sql, params, PRODUCT_ROW_MAPPER);
+    }
+
+    public List<Product> getProductsAllRange(String branchId,
+                                             int companyId,
+                                             ProductFilter productFilter,
+                                             int maxRows,
+                                             String businessLineKey,
+                                             String templateKey) {
+        ProductQuerySpec querySpec = ProductQueryBuilder.buildAllRangeQuery(branchId, companyId, productFilter);
+        MapSqlParameterSource params = querySpec.params()
+                .addValue("exportBusinessLineKey", normalizeOptionalKey(businessLineKey))
+                .addValue("exportTemplateKey", normalizeOptionalKey(templateKey))
+                .addValue("exportLimit", Math.max(1, maxRows));
+        String sql = querySpec.dataSql()
+                + " AND (:exportBusinessLineKey IS NULL OR prod.business_line_key = :exportBusinessLineKey)"
+                + " AND (:exportTemplateKey IS NULL OR prod.template_key = :exportTemplateKey)"
+                + " ORDER BY prod.product_id ASC LIMIT :exportLimit";
+        return jdbcTemplate.query(sql, params, PRODUCT_ROW_MAPPER);
+    }
+
     public Product getProductById(int productId, int branchId, int companyId) {
         log.debug("Fetching product {} for company {} branch {}", productId, companyId, branchId);
         String sql = "SELECT " + ProductQueryBuilder.productSelectColumns() +
@@ -234,6 +268,10 @@ public class DbPosProduct {
         List<Product> products = jdbcTemplate.query(querySpec.dataSql(), querySpec.params(), PRODUCT_ROW_MAPPER);
         Integer count = jdbcTemplate.queryForObject(querySpec.countSql(), querySpec.params(), Integer.class);
         return new ResponsePagination<>(new ArrayList<>(products), count == null ? 0 : count);
+    }
+
+    private String normalizeOptionalKey(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
     }
 
     private String loadProductAttributes(int companyId, int productId) {

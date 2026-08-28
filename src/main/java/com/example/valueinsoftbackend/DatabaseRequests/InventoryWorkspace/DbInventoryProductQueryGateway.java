@@ -31,8 +31,14 @@ public class DbInventoryProductQueryGateway implements InventoryProductQueryGate
         InventoryCatalogItem item = new InventoryCatalogItem();
         item.setProductId(rs.getLong("productId"));
         item.setProductName(rs.getString("productName"));
+        item.setNameAr(rs.getString("nameAr"));
+        item.setNameEn(rs.getString("nameEn"));
+        item.setItemType(rs.getString("itemType"));
+        item.setLifecycleStatus(rs.getString("lifecycleStatus"));
+        item.setSku(rs.getString("sku"));
         item.setBarcode(rs.getString("barcode"));
         item.setSerial(rs.getString("serial"));
+        item.setImgFile(rs.getString("imgFile"));
         item.setTrackingType(rs.getString("trackingType"));
         item.setProductUnitIds(toLongList(rs.getArray("productUnitIds")));
         item.setUnitIdentifiers(toStringList(rs.getArray("unitIdentifiers")));
@@ -55,16 +61,22 @@ public class DbInventoryProductQueryGateway implements InventoryProductQueryGate
         item.setSupplierName(rs.getString("supplierName"));
         item.setQuantityOnHand(rs.getInt("quantity"));
         item.setReservedQuantity(rs.getInt("reservedQuantity"));
+        item.setAvailableQuantity(rs.getInt("availableQuantity"));
+        item.setIncomingQuantity(rs.getInt("incomingQuantity"));
+        item.setForecastQuantity(rs.getInt("forecastQuantity"));
+        item.setReorderPoint(rs.getInt("reorderPoint"));
         item.setBalanceVersion(rs.getLong("balanceVersion"));
         
-        int qty = item.getQuantityOnHand();
-        item.setStockStatus(qty > 0 ? "IN_STOCK" : "OUT_OF_STOCK");
-        item.setLowStock(qty > 0 && qty <= 5);
+        item.setStockStatus(rs.getString("stockStatus"));
+        item.setLowStock(rs.getBoolean("lowStock"));
         item.setSellable(true);
         item.setUsed("Used".equalsIgnoreCase(rs.getString("pState")));
         item.setSellPrice(rs.getInt("sellPrice"));
         item.setBuyPrice(rs.getInt("buyPrice"));
-        item.setLastMovementAt(null); // Will require ledger join or subquery if needed
+        item.setMarginPct(rs.getBigDecimal("marginPct"));
+        item.setLastMovementAt(rs.getTimestamp("lastMovementAt") == null
+                ? null
+                : rs.getTimestamp("lastMovementAt").toString());
         item.setUpdatedAt(rs.getTimestamp("updated_at").toString());
         return item;
     };
@@ -192,16 +204,33 @@ public class DbInventoryProductQueryGateway implements InventoryProductQueryGate
         String productTable = TenantSqlIdentifiers.inventoryProductTable(companyId);
         String branchProductTable = TenantSqlIdentifiers.inventoryBranchProductTable(companyId);
         String stockTable = TenantSqlIdentifiers.inventoryBranchStockBalanceTable(companyId);
+        String ledgerTable = TenantSqlIdentifiers.inventoryStockLedgerTable(companyId);
         String unitTable = TenantSqlIdentifiers.inventoryProductUnitTable(companyId);
         String supplierTable = TenantSqlIdentifiers.supplierTable(companyId, branchId);
         String effectiveQuantitySql = effectiveQuantitySql("p", "st", "serialized_stock");
+        InventoryCatalogFilters filters = request.getFilters();
+        int lowStockThreshold = resolveLowStockThreshold(filters);
+        boolean excludeSerializedFromLowStock = filters != null && Boolean.TRUE.equals(filters.getExcludeSerializedFromLowStock());
+        boolean includeOutOfStockInLowStock = filters == null || !Boolean.FALSE.equals(filters.getIncludeOutOfStockInLowStock());
+        String lowStockConditionSql = buildLowStockCondition(
+                effectiveQuantitySql,
+                "p",
+                includeOutOfStockInLowStock,
+                excludeSerializedFromLowStock
+        );
 
         StringBuilder sql = new StringBuilder();
         sql.append("SELECT ")
            .append("p.product_id AS \"productId\", ")
            .append("p.product_name AS \"productName\", ")
+           .append("p.name_ar AS \"nameAr\", ")
+           .append("p.name_en AS \"nameEn\", ")
+           .append("COALESCE(p.item_type, 'PRODUCT') AS \"itemType\", ")
+           .append("COALESCE(p.lifecycle_status, 'ACTIVE') AS \"lifecycleStatus\", ")
+           .append("p.sku AS sku, ")
            .append("p.serial AS serial, ")
            .append("p.barcode AS barcode, ")
+           .append("p.img_file AS \"imgFile\", ")
            .append("COALESCE(p.tracking_type, 'QUANTITY') AS \"trackingType\", ")
            .append("COALESCE(serialized_stock.product_unit_ids, ARRAY[]::bigint[]) AS \"productUnitIds\", ")
            .append("COALESCE(serialized_stock.unit_identifiers, ARRAY[]::text[]) AS \"unitIdentifiers\", ")
@@ -224,15 +253,26 @@ public class DbInventoryProductQueryGateway implements InventoryProductQueryGate
            .append("s.\"SupplierName\" AS \"supplierName\", ")
            .append(effectiveQuantitySql).append(" AS quantity, ")
            .append("COALESCE(st.reserved_qty, 0) AS \"reservedQuantity\", ")
+           .append("GREATEST(").append(effectiveQuantitySql).append(" - COALESCE(st.reserved_qty, 0), 0) AS \"availableQuantity\", ")
+           .append("0 AS \"incomingQuantity\", ")
+           .append("GREATEST(").append(effectiveQuantitySql).append(" - COALESCE(st.reserved_qty, 0), 0) AS \"forecastQuantity\", ")
+           .append("COALESCE(ibp.reorder_level, :lowStockThreshold)::integer AS \"reorderPoint\", ")
+           .append("CASE WHEN ").append(effectiveQuantitySql).append(" <= 0 THEN 'OUT_OF_STOCK' WHEN ")
+           .append(lowStockConditionSql).append(" THEN 'LOW_STOCK' ELSE 'IN_STOCK' END AS \"stockStatus\", ")
+           .append("(").append(lowStockConditionSql).append(") AS \"lowStock\", ")
            .append("COALESCE(st.version, 0) AS \"balanceVersion\", ")
            .append("p.product_state AS \"pState\", ")
            .append("p.retail_price AS \"sellPrice\", ")
            .append("p.buying_price AS \"buyPrice\", ")
+           .append("CASE WHEN COALESCE(p.retail_price, 0) > 0 THEN ((p.retail_price - COALESCE(p.buying_price, 0))::numeric / p.retail_price::numeric) * 100 ELSE NULL END AS \"marginPct\", ")
+           .append("last_move.last_movement_at AS \"lastMovementAt\", ")
            .append("p.updated_at ")
            .append("FROM ").append(productTable).append(" p ")
            .append("INNER JOIN ").append(branchProductTable).append(" ibp ON ibp.product_id = p.product_id AND ibp.branch_id = :branchId AND ibp.is_active = TRUE ")
            .append("LEFT JOIN ").append(stockTable).append(" st ON st.product_id = p.product_id AND st.branch_id = :branchId ")
            .append(serializedStockJoin(unitTable, supplierTable))
+           .append("LEFT JOIN LATERAL (SELECT MAX(l.created_at) AS last_movement_at FROM ").append(ledgerTable)
+           .append(" l WHERE l.branch_id = :branchId AND l.product_id = p.product_id) last_move ON TRUE ")
            .append("LEFT JOIN ").append(supplierTable).append(" s ON s.\"supplierId\" = ibp.default_supplier_id ");
 
         MapSqlParameterSource params = new MapSqlParameterSource()
@@ -241,21 +281,24 @@ public class DbInventoryProductQueryGateway implements InventoryProductQueryGate
         List<String> conditions = new ArrayList<>();
         
         if (request.getQuery() != null && !request.getQuery().isBlank()) {
-            conditions.add("(p.product_name ILIKE :query OR p.serial ILIKE :query OR p.barcode ILIKE :query OR EXISTS (" +
+            conditions.add("(p.product_name ILIKE :query OR p.name_ar ILIKE :query OR p.name_en ILIKE :query OR p.sku ILIKE :query OR p.serial ILIKE :query OR p.barcode ILIKE :query OR EXISTS (" +
                     "SELECT 1 FROM " + unitTable + " unit_search " +
                     "WHERE unit_search.product_id = p.product_id AND unit_search.branch_id = :branchId " +
                     "AND (unit_search.imei ILIKE :query OR unit_search.serial_number ILIKE :query)))");
             params.addValue("query", "%" + request.getQuery().trim() + "%");
         }
 
-        InventoryCatalogFilters filters = request.getFilters();
-        int lowStockThreshold = resolveLowStockThreshold(filters);
-        boolean excludeSerializedFromLowStock = filters != null && Boolean.TRUE.equals(filters.getExcludeSerializedFromLowStock());
-        boolean includeOutOfStockInLowStock = filters == null || !Boolean.FALSE.equals(filters.getIncludeOutOfStockInLowStock());
-
         params.addValue("lowStockThreshold", lowStockThreshold);
 
         if (filters != null) {
+            if (hasText(filters.getBusinessLineKey())) {
+                conditions.add("p.business_line_key = :businessLineKey");
+                params.addValue("businessLineKey", filters.getBusinessLineKey().trim());
+            }
+            if (hasText(filters.getTemplateKey())) {
+                conditions.add("p.template_key = :templateKey");
+                params.addValue("templateKey", filters.getTemplateKey().trim());
+            }
             if (filters.getSupplierId() != null) {
                 conditions.add("ibp.default_supplier_id = :supplierId");
                 params.addValue("supplierId", filters.getSupplierId());
@@ -275,6 +318,80 @@ public class DbInventoryProductQueryGateway implements InventoryProductQueryGate
             if (filters.getMajor() != null && !filters.getMajor().isBlank()) {
                 conditions.add("(LOWER(COALESCE(ibp.group_name, '')) = LOWER(:major) OR LOWER(COALESCE(ibp.category_name, p.major, '')) = LOWER(:major) OR LOWER(COALESCE(ibp.subcategory_name, p.product_type, '')) = LOWER(:major) OR ibp.group_key = :major OR ibp.category_key = :major OR ibp.subcategory_key = :major OR p.major = :major)");
                 params.addValue("major", filters.getMajor().trim());
+            }
+            if (filters.getQuantityMin() != null) {
+                conditions.add(effectiveQuantitySql + " >= :quantityMin");
+                params.addValue("quantityMin", filters.getQuantityMin());
+            }
+            if (filters.getQuantityMax() != null) {
+                conditions.add(effectiveQuantitySql + " <= :quantityMax");
+                params.addValue("quantityMax", filters.getQuantityMax());
+            }
+            if (filters.getBuyPriceMin() != null) {
+                conditions.add("COALESCE(p.buying_price, 0) >= :buyPriceMin");
+                params.addValue("buyPriceMin", filters.getBuyPriceMin());
+            }
+            if (filters.getBuyPriceMax() != null) {
+                conditions.add("COALESCE(p.buying_price, 0) <= :buyPriceMax");
+                params.addValue("buyPriceMax", filters.getBuyPriceMax());
+            }
+            if (filters.getSellPriceMin() != null) {
+                conditions.add("COALESCE(p.retail_price, 0) >= :sellPriceMin");
+                params.addValue("sellPriceMin", filters.getSellPriceMin());
+            }
+            if (filters.getSellPriceMax() != null) {
+                conditions.add("COALESCE(p.retail_price, 0) <= :sellPriceMax");
+                params.addValue("sellPriceMax", filters.getSellPriceMax());
+            }
+            if (filters.getHasBarcode() != null) {
+                conditions.add(Boolean.TRUE.equals(filters.getHasBarcode())
+                        ? "(p.barcode IS NOT NULL AND btrim(p.barcode) <> '')"
+                        : "(p.barcode IS NULL OR btrim(p.barcode) = '')");
+            }
+            if (filters.getHasSupplier() != null) {
+                conditions.add(Boolean.TRUE.equals(filters.getHasSupplier())
+                        ? "ibp.default_supplier_id IS NOT NULL"
+                        : "ibp.default_supplier_id IS NULL");
+            }
+            if (filters.getItemState() != null && !filters.getItemState().isEmpty()) {
+                conditions.add("p.product_state IN (:itemStates)");
+                params.addValue("itemStates", filters.getItemState());
+            }
+            if (hasText(filters.getCreatedFrom())) {
+                conditions.add("p.created_at >= CAST(:createdFrom AS date)");
+                params.addValue("createdFrom", filters.getCreatedFrom().trim());
+            }
+            if (hasText(filters.getCreatedTo())) {
+                conditions.add("p.created_at < CAST(:createdTo AS date) + INTERVAL '1 day'");
+                params.addValue("createdTo", filters.getCreatedTo().trim());
+            }
+            if (hasText(filters.getLastMovementFrom())) {
+                conditions.add("last_move.last_movement_at >= CAST(:lastMovementFrom AS date)");
+                params.addValue("lastMovementFrom", filters.getLastMovementFrom().trim());
+            }
+            if (hasText(filters.getLastMovementTo())) {
+                conditions.add("last_move.last_movement_at < CAST(:lastMovementTo AS date) + INTERVAL '1 day'");
+                params.addValue("lastMovementTo", filters.getLastMovementTo().trim());
+            }
+            if (filters.getStockState() != null) {
+                List<String> stockStateConditions = new ArrayList<>();
+                for (String stockState : filters.getStockState()) {
+                    if ("IN_STOCK".equals(stockState)) {
+                        stockStateConditions.add(effectiveQuantitySql + " > 0");
+                    } else if ("OUT_OF_STOCK".equals(stockState)) {
+                        stockStateConditions.add(effectiveQuantitySql + " <= 0");
+                    } else if ("LOW_STOCK".equals(stockState)) {
+                        stockStateConditions.add(buildLowStockCondition(
+                                effectiveQuantitySql,
+                                "p",
+                                includeOutOfStockInLowStock,
+                                excludeSerializedFromLowStock
+                        ));
+                    }
+                }
+                if (!stockStateConditions.isEmpty()) {
+                    conditions.add("(" + String.join(" OR ", stockStateConditions) + ")");
+                }
             }
         }
 
@@ -320,10 +437,21 @@ public class DbInventoryProductQueryGateway implements InventoryProductQueryGate
         if (request.getSort() != null) {
             if ("productName".equals(request.getSort().getField())) sortField = "p.product_name";
             else if ("quantityOnHand".equals(request.getSort().getField())) sortField = effectiveQuantitySql;
+            else if ("reservedQuantity".equals(request.getSort().getField())) sortField = "COALESCE(st.reserved_qty, 0)";
+            else if ("availableQuantity".equals(request.getSort().getField())) sortField = "GREATEST(" + effectiveQuantitySql + " - COALESCE(st.reserved_qty, 0), 0)";
+            else if ("incomingQuantity".equals(request.getSort().getField())) sortField = "0";
+            else if ("forecastQuantity".equals(request.getSort().getField())) sortField = "GREATEST(" + effectiveQuantitySql + " - COALESCE(st.reserved_qty, 0), 0)";
+            else if ("reorderPoint".equals(request.getSort().getField())) sortField = "COALESCE(ibp.reorder_level, :lowStockThreshold)";
+            else if ("buyPrice".equals(request.getSort().getField())) sortField = "p.buying_price";
+            else if ("sellPrice".equals(request.getSort().getField())) sortField = "p.retail_price";
+            else if ("margin".equals(request.getSort().getField())) sortField = "CASE WHEN COALESCE(p.retail_price, 0) > 0 THEN ((p.retail_price - COALESCE(p.buying_price, 0))::numeric / p.retail_price::numeric) * 100 ELSE NULL END";
+            else if ("categoryName".equals(request.getSort().getField())) sortField = "COALESCE(ibp.category_name, p.major)";
+            else if ("stockStatus".equals(request.getSort().getField())) sortField = "CASE WHEN " + effectiveQuantitySql + " <= 0 THEN 2 WHEN " + lowStockConditionSql + " THEN 1 ELSE 0 END";
+            else if ("lastMovementAt".equals(request.getSort().getField())) sortField = "last_move.last_movement_at";
             
             if ("asc".equalsIgnoreCase(request.getSort().getDirection())) sortDir = "ASC";
         }
-        sql.append(" ORDER BY ").append(sortField).append(" ").append(sortDir);
+        sql.append(" ORDER BY ").append(sortField).append(" ").append(sortDir).append(" NULLS LAST, p.product_id ASC");
 
         // Pagination
         int offset = (request.getPage() - 1) * request.getPageSize();
@@ -344,6 +472,9 @@ public class DbInventoryProductQueryGateway implements InventoryProductQueryGate
         countSql.append("INNER JOIN ").append(branchProductTable).append(" ibp ON ibp.product_id = p.product_id AND ibp.branch_id = :branchId AND ibp.is_active = TRUE ");
         countSql.append("LEFT JOIN ").append(stockTable).append(" st ON st.product_id = p.product_id AND st.branch_id = :branchId ");
         countSql.append(serializedStockJoin(unitTable, supplierTable));
+        countSql.append("LEFT JOIN LATERAL (SELECT MAX(l.created_at) AS last_movement_at FROM ")
+                .append(ledgerTable)
+                .append(" l WHERE l.branch_id = :branchId AND l.product_id = p.product_id) last_move ON TRUE ");
         if (!conditions.isEmpty()) {
             countSql.append(" WHERE ").append(String.join(" AND ", conditions));
         }
@@ -379,7 +510,7 @@ public class DbInventoryProductQueryGateway implements InventoryProductQueryGate
 
     private InventoryCatalogItem findBySerial(int companyId, int branchId, String serial) {
         String unitTable = TenantSqlIdentifiers.inventoryProductUnitTable(companyId);
-        String sql = getBaseSelect(companyId, branchId) + " WHERE p.serial = :serial OR p.barcode = :serial OR EXISTS (" +
+        String sql = getBaseSelect(companyId, branchId) + " WHERE p.sku = :serial OR p.serial = :serial OR p.barcode = :serial OR EXISTS (" +
                 "SELECT 1 FROM " + unitTable + " unit_search " +
                 "WHERE unit_search.product_id = p.product_id AND unit_search.branch_id = :branchId " +
                 "AND (unit_search.imei = :serial OR unit_search.serial_number = :serial))";
@@ -391,7 +522,13 @@ public class DbInventoryProductQueryGateway implements InventoryProductQueryGate
     }
 
     private List<InventoryCatalogItem> searchByName(int companyId, int branchId, String name, int limit) {
-        String sql = getBaseSelect(companyId, branchId) + " WHERE p.product_name ILIKE :name LIMIT :limit";
+        String unitTable = TenantSqlIdentifiers.inventoryProductUnitTable(companyId);
+        String sql = getBaseSelect(companyId, branchId)
+                + " WHERE p.product_name ILIKE :name OR p.name_ar ILIKE :name OR p.name_en ILIKE :name OR p.sku ILIKE :name OR p.barcode ILIKE :name OR p.serial ILIKE :name OR EXISTS ("
+                + "SELECT 1 FROM " + unitTable + " unit_search "
+                + "WHERE unit_search.product_id = p.product_id AND unit_search.branch_id = :branchId "
+                + "AND (unit_search.imei ILIKE :name OR unit_search.serial_number ILIKE :name)) "
+                + "ORDER BY p.product_name ASC LIMIT :limit";
         MapSqlParameterSource params = new MapSqlParameterSource()
                 .addValue("branchId", branchId)
                 .addValue("name", "%" + name + "%")
@@ -403,12 +540,16 @@ public class DbInventoryProductQueryGateway implements InventoryProductQueryGate
         String productTable = TenantSqlIdentifiers.inventoryProductTable(companyId);
         String branchProductTable = TenantSqlIdentifiers.inventoryBranchProductTable(companyId);
         String stockTable = TenantSqlIdentifiers.inventoryBranchStockBalanceTable(companyId);
+        String ledgerTable = TenantSqlIdentifiers.inventoryStockLedgerTable(companyId);
         String unitTable = TenantSqlIdentifiers.inventoryProductUnitTable(companyId);
         String supplierTable = TenantSqlIdentifiers.supplierTable(companyId, branchId);
         String effectiveQuantitySql = effectiveQuantitySql("p", "st", "serialized_stock");
         
-        return "SELECT p.product_id AS \"productId\", p.product_name AS \"productName\", p.serial AS serial, " +
-               "p.barcode AS barcode, COALESCE(p.tracking_type, 'QUANTITY') AS \"trackingType\", " +
+        return "SELECT p.product_id AS \"productId\", p.product_name AS \"productName\", " +
+               "p.name_ar AS \"nameAr\", p.name_en AS \"nameEn\", " +
+               "COALESCE(p.item_type, 'PRODUCT') AS \"itemType\", COALESCE(p.lifecycle_status, 'ACTIVE') AS \"lifecycleStatus\", " +
+               "p.sku AS sku, p.serial AS serial, " +
+               "p.barcode AS barcode, p.img_file AS \"imgFile\", COALESCE(p.tracking_type, 'QUANTITY') AS \"trackingType\", " +
                "COALESCE(serialized_stock.product_unit_ids, ARRAY[]::bigint[]) AS \"productUnitIds\", " +
                "COALESCE(serialized_stock.unit_identifiers, ARRAY[]::text[]) AS \"unitIdentifiers\", " +
                "COALESCE(serialized_stock.unit_costs, ARRAY[]::numeric[]) AS \"unitCosts\", " +
@@ -421,12 +562,21 @@ public class DbInventoryProductQueryGateway implements InventoryProductQueryGate
                "ibp.model AS model, ibp.manufacturer AS manufacturer, COALESCE(ibp.taxonomy_version, 0) AS \"taxonomyVersion\", " +
                "ibp.default_supplier_id AS \"supplierId\", s.\"SupplierName\" AS \"supplierName\", " +
                effectiveQuantitySql + " AS quantity, COALESCE(st.reserved_qty, 0) AS \"reservedQuantity\", " +
+               "GREATEST(" + effectiveQuantitySql + " - COALESCE(st.reserved_qty, 0), 0) AS \"availableQuantity\", " +
+               "0 AS \"incomingQuantity\", GREATEST(" + effectiveQuantitySql + " - COALESCE(st.reserved_qty, 0), 0) AS \"forecastQuantity\", " +
+               "COALESCE(ibp.reorder_level, 5)::integer AS \"reorderPoint\", " +
+               "CASE WHEN " + effectiveQuantitySql + " <= 0 THEN 'OUT_OF_STOCK' WHEN (" + effectiveQuantitySql + " > 0 AND " + effectiveQuantitySql + " <= 5) THEN 'LOW_STOCK' ELSE 'IN_STOCK' END AS \"stockStatus\", " +
+               "(" + effectiveQuantitySql + " > 0 AND " + effectiveQuantitySql + " <= 5) AS \"lowStock\", " +
                "COALESCE(st.version, 0) AS \"balanceVersion\", p.product_state AS \"pState\", " +
-               "p.retail_price AS \"sellPrice\", p.buying_price AS \"buyPrice\", p.updated_at " +
+               "p.retail_price AS \"sellPrice\", p.buying_price AS \"buyPrice\", " +
+               "CASE WHEN COALESCE(p.retail_price, 0) > 0 THEN ((p.retail_price - COALESCE(p.buying_price, 0))::numeric / p.retail_price::numeric) * 100 ELSE NULL END AS \"marginPct\", " +
+               "last_move.last_movement_at AS \"lastMovementAt\", p.updated_at " +
                "FROM " + productTable + " p " +
                "INNER JOIN " + branchProductTable + " ibp ON ibp.product_id = p.product_id AND ibp.branch_id = :branchId AND ibp.is_active = TRUE " +
                "LEFT JOIN " + stockTable + " st ON st.product_id = p.product_id AND st.branch_id = :branchId " +
                serializedStockJoin(unitTable, supplierTable) +
+               "LEFT JOIN LATERAL (SELECT MAX(l.created_at) AS last_movement_at FROM " + ledgerTable +
+               " l WHERE l.branch_id = :branchId AND l.product_id = p.product_id) last_move ON TRUE " +
                "LEFT JOIN " + supplierTable + " s ON s.\"supplierId\" = ibp.default_supplier_id";
     }
 
@@ -485,11 +635,11 @@ public class DbInventoryProductQueryGateway implements InventoryProductQueryGate
                 "SELECT product_id, " +
                 "COUNT(*) FILTER (WHERE status = 'AVAILABLE') AS available_quantity, " +
                 "ARRAY_AGG(product_unit_id ORDER BY product_unit_id) FILTER (WHERE status = 'AVAILABLE') AS product_unit_ids, " +
-                "ARRAY_AGG(COALESCE(NULLIF(imei, ''), NULLIF(serial_number, '')) ORDER BY product_unit_id) " +
-                "FILTER (WHERE status = 'AVAILABLE' AND COALESCE(NULLIF(imei, ''), NULLIF(serial_number, '')) IS NOT NULL) AS unit_identifiers, " +
+                "ARRAY_AGG(COALESCE(NULLIF(imei, ''), NULLIF(serial_number, ''), unit_identifier) ORDER BY product_unit_id) " +
+                "FILTER (WHERE status = 'AVAILABLE') AS unit_identifiers, " +
                 "ARRAY_AGG(unit.acquisition_cost ORDER BY product_unit_id) FILTER (WHERE status = 'AVAILABLE') AS unit_costs, " +
-                "ARRAY_AGG(unit.supplier_id::bigint ORDER BY product_unit_id) FILTER (WHERE status = 'AVAILABLE' AND unit.supplier_id IS NOT NULL) AS unit_supplier_ids, " +
-                "ARRAY_AGG(unit_supplier.\"SupplierName\" ORDER BY product_unit_id) FILTER (WHERE status = 'AVAILABLE' AND unit_supplier.\"SupplierName\" IS NOT NULL) AS unit_supplier_names " +
+                "ARRAY_AGG(COALESCE(unit.supplier_id, 0)::bigint ORDER BY product_unit_id) FILTER (WHERE status = 'AVAILABLE') AS unit_supplier_ids, " +
+                "ARRAY_AGG(COALESCE(unit_supplier.\"SupplierName\", '') ORDER BY product_unit_id) FILTER (WHERE status = 'AVAILABLE') AS unit_supplier_names " +
                 "FROM " + unitTable + " unit " +
                 "LEFT JOIN " + supplierTable + " unit_supplier ON unit_supplier.\"supplierId\" = unit.supplier_id " +
                 "WHERE unit.branch_id = :branchId " +

@@ -100,6 +100,27 @@ class ProductServiceTest {
     }
 
     @Test
+    void savePosQuickItemReturnsTheBranchCatalogProduct() {
+        Product saved = buildProduct();
+        saved.setProductId(810);
+        saved.setProductName("Delivery");
+        saved.setCompanyName("Common POS");
+        saved.setType("SERVICE");
+        saved.setTrackInventory(false);
+        saved.setQuantity(0);
+
+        when(productCommandRepository.upsertPosQuickItem("Delivery", 35, 1074, 1095)).thenReturn(810L);
+        when(productRepository.getProductById(810, 1074, 1095)).thenReturn(saved);
+
+        Product result = productService.savePosQuickItem("Delivery", 35, 1074, 1095);
+
+        verify(productCommandRepository).upsertPosQuickItem("Delivery", 35, 1074, 1095);
+        assertEquals(810, result.getProductId());
+        assertEquals("Common POS", result.getCompanyName());
+        assertEquals(false, result.isTrackInventory());
+    }
+
+    @Test
     void editProductUpdatesMetadataAndReturnsAuthoritativeStoredQuantity() {
         Product input = buildProduct();
         input.setProductId(77);

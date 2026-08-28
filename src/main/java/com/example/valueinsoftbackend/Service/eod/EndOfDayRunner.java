@@ -1,6 +1,7 @@
 package com.example.valueinsoftbackend.Service.eod;
 
 import com.example.valueinsoftbackend.fx.repository.FxSchedulerLockRepository;
+import com.example.valueinsoftbackend.Service.operations.DatabaseQuietHoursPolicy;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -20,18 +21,21 @@ public class EndOfDayRunner {
 
     private final List<EndOfDayCheck> checks;
     private final FxSchedulerLockRepository lockRepository;
+    private final DatabaseQuietHoursPolicy quietHoursPolicy;
     private final ZoneId zone;
     private final Duration lockTtl;
     private final String instanceId;
 
     public EndOfDayRunner(List<EndOfDayCheck> checks,
                           FxSchedulerLockRepository lockRepository,
+                          DatabaseQuietHoursPolicy quietHoursPolicy,
                           @Value("${vls.end-of-day.zone:Africa/Cairo}") String zoneId,
                           @Value("${vls.end-of-day.lock-ttl-hours:20}") long lockTtlHours) {
         this.checks = checks.stream()
                 .sorted(Comparator.comparingInt(EndOfDayCheck::order).thenComparing(EndOfDayCheck::name))
                 .toList();
         this.lockRepository = lockRepository;
+        this.quietHoursPolicy = quietHoursPolicy;
         this.zone = ZoneId.of(zoneId);
         this.lockTtl = Duration.ofHours(Math.max(1L, lockTtlHours));
         this.instanceId = System.getProperty("vls.instance.id", "jvm-" + ProcessHandle.current().pid());
@@ -39,6 +43,10 @@ public class EndOfDayRunner {
 
     public EndOfDayRunSummary run() {
         LocalDate businessDate = LocalDate.now(zone);
+        if (!quietHoursPolicy.tryAcquireBackgroundExecution(LOCK_NAME)) {
+            log.info("End-of-day run skipped for {} during database quiet hours", businessDate);
+            return EndOfDayRunSummary.lockNotAcquired(businessDate, checks.size());
+        }
         if (!lockRepository.tryAcquire(LOCK_NAME, instanceId, lockTtl)) {
             log.info("End-of-day run skipped for {} because another instance owns the lock", businessDate);
             return EndOfDayRunSummary.lockNotAcquired(businessDate, checks.size());

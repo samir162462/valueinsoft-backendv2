@@ -54,6 +54,47 @@ public class DBMSupplierReceipt {
         return jdbcTemplate.query(sql, supplierReceiptRowMapper, companyId, supplierId);
     }
 
+    public List<SupplierReceipt> findSupplierReceiptsPage(int companyId,
+                                                          int supplierId,
+                                                          Timestamp beforeTime,
+                                                          Integer beforeId,
+                                                          int limit) {
+        TenantSqlIdentifiers.requirePositive(supplierId, "supplierId");
+        int boundedLimit = Math.max(1, Math.min(limit, 201));
+        String cursorClause = beforeTime == null
+                ? ""
+                : " AND (receipt.\"receiptTime\" < ? OR (receipt.\"receiptTime\" = ? AND receipt.\"srId\" < ?))";
+        String sql = "SELECT receipt.\"srId\", receipt.\"transId\", receipt.\"amountPaid\"::money::numeric AS \"amountPaid\", " +
+                "receipt.\"remainingAmount\"::money::numeric AS \"remainingAmount\", receipt.\"receiptTime\", receipt.\"userRecived\", " +
+                "receipt.\"supplierId\", receipt.type, receipt.\"branchId\", " +
+                "fp.status AS \"postingStatus\", fp.posting_request_id AS \"postingRequestId\", " +
+                "fp.journal_entry_id AS \"journalId\", fp.last_error AS \"postingFailureReason\" " +
+                "FROM " + TenantSqlIdentifiers.supplierReceiptsTable(companyId) + " receipt " +
+                "LEFT JOIN public.finance_posting_request fp " +
+                "  ON fp.company_id = ? AND fp.branch_id = receipt.\"branchId\" " +
+                " AND fp.source_module = 'payment' AND fp.source_type = 'supplier_payment' " +
+                " AND fp.source_id = 'supplier-receipt-' || receipt.\"srId\"::text " +
+                "WHERE receipt.\"supplierId\" = ?" + cursorClause +
+                " ORDER BY receipt.\"receiptTime\" DESC, receipt.\"srId\" DESC LIMIT ?";
+        if (beforeTime == null) {
+            return jdbcTemplate.query(sql, supplierReceiptRowMapper, companyId, supplierId, boundedLimit);
+        }
+        return jdbcTemplate.query(
+                sql, supplierReceiptRowMapper,
+                companyId, supplierId, beforeTime, beforeTime, beforeId, boundedLimit);
+    }
+
+    public SupplierReceiptTotals getSupplierReceiptTotals(int companyId, int supplierId) {
+        String sql = "SELECT COUNT(*) AS total_count, " +
+                "COALESCE(SUM(\"amountPaid\"::money::numeric), 0) AS total_amount FROM " +
+                TenantSqlIdentifiers.supplierReceiptsTable(companyId) + " WHERE \"supplierId\" = ?";
+        return jdbcTemplate.queryForObject(sql, (rs, rowNum) -> new SupplierReceiptTotals(
+                rs.getLong("total_count"), rs.getBigDecimal("total_amount")), supplierId);
+    }
+
+    public record SupplierReceiptTotals(long count, java.math.BigDecimal amount) {
+    }
+
     public int insertSupplierReceipt(int companyId, SupplierReceipt supplierReceipt) {
         String sql = "INSERT INTO " + TenantSqlIdentifiers.supplierReceiptsTable(companyId) +
                 " (\"transId\", \"amountPaid\", \"remainingAmount\", \"receiptTime\", \"userRecived\", \"supplierId\", type, \"branchId\") " +

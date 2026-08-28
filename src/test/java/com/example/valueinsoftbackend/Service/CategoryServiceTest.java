@@ -11,6 +11,8 @@ import java.util.ArrayList;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class CategoryServiceTest {
@@ -82,5 +84,16 @@ class CategoryServiceTest {
         // Result should contain "Iphone 17 Blue 256" under "Iphone"
         org.junit.jupiter.api.Assertions.assertTrue(resultJson.contains("Iphone 17 Blue 256"));
         org.junit.jupiter.api.Assertions.assertTrue(resultJson.contains("Iphone"));
+    }
+
+    @Test
+    void getCategoriesJsonFlatKeepsVersionTwoPackageSnapshotUnchanged() {
+        String payload = "{\"schemaVersion\":2,\"source\":{\"packageId\":\"car_workshop\",\"packageConfigVersion\":\"v2\"},\"customized\":false,\"groups\":[],\"categoryData\":[]}";
+        when(dbPosCategory.getCategoryJson(eq(1074), eq(1095))).thenReturn(payload);
+
+        String resultJson = categoryService.getCategoriesJsonFlat(1095, 1074);
+
+        assertEquals(payload, resultJson);
+        verify(dbPosCategory, never()).getActiveProductsGroupedByBusinessLine(1095, 1074);
     }
 }

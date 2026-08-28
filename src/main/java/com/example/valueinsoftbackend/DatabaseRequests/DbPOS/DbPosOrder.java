@@ -10,6 +10,7 @@ import com.example.valueinsoftbackend.Model.Inventory.TrackingType;
 import com.example.valueinsoftbackend.ExceptionPack.ApiException;
 import com.example.valueinsoftbackend.Model.Order;
 import com.example.valueinsoftbackend.Model.OrderDetails;
+import com.example.valueinsoftbackend.Model.Response.OrderHeaderResponse;
 import com.example.valueinsoftbackend.util.TenantSqlIdentifiers;
 import com.google.gson.Gson;
 import com.google.gson.reflect.TypeToken;
@@ -232,15 +233,79 @@ public class DbPosOrder {
         return new ArrayList<>(jdbcTemplate.query(sql, (rs, rowNum) -> mapOrder(rs, branchId), startTime, endTime));
     }
 
-    public ArrayList<Order> getOrdersByShiftId(int companyId, int branchId, int spId) {
-        TenantSqlIdentifiers.requirePositive(spId, "spId");
+    public List<OrderHeaderResponse> findOrderHeadersByPeriod(int companyId,
+                                                             int branchId,
+                                                             Timestamp startTime,
+                                                             Timestamp endTime,
+                                                             Integer beforeOrderId,
+                                                             int limit) {
         TenantSqlIdentifiers.requirePositive(branchId, "branchId");
+        if (startTime == null || endTime == null) {
+            throw new IllegalArgumentException("startTime and endTime are required");
+        }
+        MapSqlParameterSource params = new MapSqlParameterSource()
+                .addValue("startTime", startTime)
+                .addValue("endTime", endTime)
+                .addValue("limit", Math.max(1, Math.min(limit, 201)));
+        String cursorClause = "";
+        if (beforeOrderId != null) {
+            TenantSqlIdentifiers.requirePositive(beforeOrderId, "beforeOrderId");
+            params.addValue("beforeOrderId", beforeOrderId);
+            cursorClause = " AND ord.\"orderId\" < :beforeOrderId";
+        }
+        String sql = orderHeaderSelect(companyId, branchId)
+                + " WHERE ord.\"orderTime\" >= :startTime AND ord.\"orderTime\" <= :endTime"
+                + cursorClause
+                + " ORDER BY ord.\"orderId\" DESC LIMIT :limit";
+        return namedParameterJdbcTemplate.query(
+                sql, params, (rs, rowNum) -> mapOrderHeader(rs, branchId));
+    }
 
-        // Using direct shift_id linkage is more reliable than time-based BETWEEN
-        String sql = buildOrdersWithDetailsSelect(companyId, branchId) +
-                " WHERE ord.shift_id = ? ORDER BY ord.\"orderId\" DESC";
+    public List<OrderHeaderResponse> findOrderHeadersByShift(int companyId,
+                                                            int branchId,
+                                                            int shiftId,
+                                                            Integer beforeOrderId,
+                                                            int limit) {
+        TenantSqlIdentifiers.requirePositive(branchId, "branchId");
+        TenantSqlIdentifiers.requirePositive(shiftId, "shiftId");
+        MapSqlParameterSource params = new MapSqlParameterSource()
+                .addValue("shiftId", shiftId)
+                .addValue("limit", Math.max(1, Math.min(limit, 201)));
+        String cursorClause = "";
+        if (beforeOrderId != null) {
+            TenantSqlIdentifiers.requirePositive(beforeOrderId, "beforeOrderId");
+            params.addValue("beforeOrderId", beforeOrderId);
+            cursorClause = " AND ord.\"orderId\" < :beforeOrderId";
+        }
+        String sql = orderHeaderSelect(companyId, branchId)
+                + " WHERE ord.shift_id = :shiftId"
+                + cursorClause
+                + " ORDER BY ord.\"orderId\" DESC LIMIT :limit";
+        return namedParameterJdbcTemplate.query(
+                sql, params, (rs, rowNum) -> mapOrderHeader(rs, branchId));
+    }
 
-        return new ArrayList<>(jdbcTemplate.query(sql, (rs, rowNum) -> mapOrder(rs, branchId), spId));
+    public ShiftOrderAggregate summarizeShiftOrders(int companyId, int branchId, int shiftId) {
+        TenantSqlIdentifiers.requirePositive(branchId, "branchId");
+        TenantSqlIdentifiers.requirePositive(shiftId, "shiftId");
+        String sql = "SELECT COUNT(*) AS order_count, "
+                + "COALESCE(SUM(COALESCE(\"orderTotal\", 0) + COALESCE(\"orderDiscount\", 0)), 0) AS gross_sales, "
+                + "COALESCE(SUM(COALESCE(\"orderDiscount\", 0)), 0) AS discount_total, "
+                + "COALESCE(SUM(COALESCE(\"orderBouncedBack\", 0)), 0) AS refund_total FROM "
+                + TenantSqlIdentifiers.orderTable(companyId, branchId)
+                + " WHERE shift_id = ?";
+        return jdbcTemplate.queryForObject(sql, (rs, rowNum) -> {
+            BigDecimal gross = rs.getBigDecimal("gross_sales");
+            BigDecimal discount = rs.getBigDecimal("discount_total");
+            BigDecimal refund = rs.getBigDecimal("refund_total");
+            return new ShiftOrderAggregate(
+                    rs.getInt("order_count"),
+                    gross,
+                    gross.subtract(discount).subtract(refund),
+                    discount,
+                    refund
+            );
+        }, shiftId);
     }
 
     public Order getOrderByReceiptNumber(int companyId, int branchId, String receiptNumber) {
@@ -252,8 +317,39 @@ public class DbPosOrder {
         String sql = buildOrdersWithDetailsSelect(companyId, branchId) +
                 " WHERE ord.receipt_number = ? LIMIT 1";
 
-        List<Order> results = jdbcTemplate.query(sql, (rs, rowNum) -> mapOrder(rs, branchId), receiptNumber.trim());
-        return results.isEmpty() ? null : results.get(0);
+        String normalizedReference = receiptNumber.trim();
+        List<Order> results = jdbcTemplate.query(
+                sql, (rs, rowNum) -> mapOrder(rs, branchId), normalizedReference);
+        if (!results.isEmpty()) {
+            return results.get(0);
+        }
+
+        try {
+            int orderId = Integer.parseInt(normalizedReference);
+            if (orderId <= 0) {
+                return null;
+            }
+            String orderIdSql = buildOrdersWithDetailsSelect(companyId, branchId)
+                    + " WHERE ord.\"orderId\" = ? LIMIT 1";
+            List<Order> orderIdResults = jdbcTemplate.query(
+                    orderIdSql, (rs, rowNum) -> mapOrder(rs, branchId), orderId);
+            return orderIdResults.isEmpty() ? null : orderIdResults.get(0);
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
+    }
+
+    public ArrayList<Order> getOrdersByShiftIdLimited(int companyId,
+                                                       int branchId,
+                                                       int shiftId,
+                                                       int requestedLimit) {
+        TenantSqlIdentifiers.requirePositive(branchId, "branchId");
+        TenantSqlIdentifiers.requirePositive(shiftId, "shiftId");
+        int limit = Math.max(1, Math.min(requestedLimit, 200));
+        String sql = buildOrdersWithDetailsSelect(companyId, branchId)
+                + " WHERE ord.shift_id = ? ORDER BY ord.\"orderId\" DESC LIMIT ?";
+        return new ArrayList<>(jdbcTemplate.query(
+                sql, (rs, rowNum) -> mapOrder(rs, branchId), shiftId, limit));
     }
 
     public ArrayList<Order> getOrdersByClientId(int clientId, int branchId, int companyId) {
@@ -262,7 +358,8 @@ public class DbPosOrder {
 
         String sql = "SELECT \"orderId\", \"orderTime\", \"clientName\", \"orderType\", \"orderDiscount\", \"orderTotal\", " +
                 "\"salesUser\", \"clientId\", \"orderIncome\", \"orderBouncedBack\", receipt_number, idempotency_key " +
-                "FROM " + TenantSqlIdentifiers.orderTable(companyId, branchId) + " WHERE \"clientId\" = ? ORDER BY \"orderId\" DESC";
+                "FROM " + TenantSqlIdentifiers.orderTable(companyId, branchId) +
+                " WHERE \"clientId\" = ? ORDER BY \"orderId\" DESC LIMIT 200";
 
         return new ArrayList<>(jdbcTemplate.query(sql, (rs, rowNum) -> {
             Order o = new Order(
@@ -283,6 +380,30 @@ public class DbPosOrder {
             o.setIdempotencyKey(rs.getString("idempotency_key"));
             return o;
         }, clientId));
+    }
+
+    public List<OrderHeaderResponse> findOrderHeadersByClient(int companyId,
+                                                             int branchId,
+                                                             int clientId,
+                                                             Integer beforeOrderId,
+                                                             int limit) {
+        TenantSqlIdentifiers.requirePositive(branchId, "branchId");
+        TenantSqlIdentifiers.requirePositive(clientId, "clientId");
+        MapSqlParameterSource params = new MapSqlParameterSource()
+                .addValue("clientId", clientId)
+                .addValue("limit", Math.max(1, Math.min(limit, 201)));
+        String cursorClause = "";
+        if (beforeOrderId != null) {
+            TenantSqlIdentifiers.requirePositive(beforeOrderId, "beforeOrderId");
+            params.addValue("beforeOrderId", beforeOrderId);
+            cursorClause = " AND ord.\"orderId\" < :beforeOrderId";
+        }
+        String sql = orderHeaderSelect(companyId, branchId)
+                + " WHERE ord.\"clientId\" = :clientId"
+                + cursorClause
+                + " ORDER BY ord.\"orderId\" DESC LIMIT :limit";
+        return namedParameterJdbcTemplate.query(
+                sql, params, (rs, rowNum) -> mapOrderHeader(rs, branchId));
     }
 
     public ArrayList<OrderDetails> getOrdersDetailsByOrderId(int orderId, int branchId, int companyId) {
@@ -797,6 +918,31 @@ public class DbPosOrder {
                 " ) serialized ON true " +
                 " GROUP BY detail.\"orderId\"" +
                 ") details ON details.order_id = ord.\"orderId\"";
+    }
+
+    private String orderHeaderSelect(int companyId, int branchId) {
+        return "SELECT ord.\"orderId\", ord.\"orderTime\", ord.\"clientName\", ord.\"orderType\", "
+                + "ord.\"orderDiscount\", ord.\"orderTotal\", ord.\"salesUser\", ord.\"clientId\", "
+                + "ord.\"orderIncome\", ord.\"orderBouncedBack\", ord.shift_id, ord.receipt_number "
+                + "FROM " + TenantSqlIdentifiers.orderTable(companyId, branchId) + " ord";
+    }
+
+    private OrderHeaderResponse mapOrderHeader(java.sql.ResultSet rs, int branchId) throws SQLException {
+        return new OrderHeaderResponse(
+                rs.getInt("orderId"),
+                rs.getTimestamp("orderTime"),
+                rs.getString("clientName"),
+                rs.getString("orderType"),
+                rs.getInt("orderDiscount"),
+                rs.getInt("orderTotal"),
+                rs.getString("salesUser"),
+                branchId,
+                rs.getObject("clientId") == null ? null : rs.getInt("clientId"),
+                rs.getInt("orderIncome"),
+                rs.getInt("orderBouncedBack"),
+                rs.getObject("shift_id") == null ? null : rs.getInt("shift_id"),
+                rs.getString("receipt_number")
+        );
     }
 
     private Order mapOrder(java.sql.ResultSet rs, int branchId) throws SQLException {

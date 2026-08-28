@@ -25,6 +25,10 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.security.Principal;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.nio.charset.StandardCharsets;
+import java.util.HexFormat;
 import java.util.Optional;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -45,6 +49,9 @@ import java.util.concurrent.TimeUnit;
 @ConditionalOnProperty(name = "valueinsoft.notification.enabled", havingValue = "true")
 @Slf4j
 public class NotificationStreamController {
+
+    private static final long TICKET_RETRY_AFTER_SECONDS = 300L;
+    private static final int MAX_SESSION_ID_LENGTH = 128;
 
     private final NotificationProperties properties;
     private final ObjectProvider<NotificationControlGate> gateProvider;
@@ -101,15 +108,17 @@ public class NotificationStreamController {
                 Math.toIntExact(context.companyId()), context.branchId(),
                 "notification.feed.read.self");
 
-        if (!rateLimiter.tryAcquire(context.companyId(),
-                NotificationRateLimiter.SSE_TICKET, String.valueOf(context.userId()))) {
-            throw new ApiException(HttpStatus.TOO_MANY_REQUESTS,
-                    "NOTIFICATION_TICKET_RATE_LIMITED",
-                    "Too many stream connections; try again shortly");
+        String session = normalizeSessionId(sessionId, principalName);
+        String userIdentifier = String.valueOf(context.userId());
+        String sessionIdentifier = userIdentifier + ":" + sessionFingerprint(session);
+        boolean sessionAllowed = rateLimiter.tryAcquire(context.companyId(),
+                NotificationRateLimiter.SSE_TICKET_SESSION, sessionIdentifier);
+        boolean userAllowed = rateLimiter.tryAcquire(context.companyId(),
+                NotificationRateLimiter.SSE_TICKET_USER, userIdentifier);
+        if (!sessionAllowed || !userAllowed) {
+            throw new NotificationTicketRateLimitedException(TICKET_RETRY_AFTER_SECONDS);
         }
 
-        String session = sessionId == null || sessionId.isBlank()
-                ? principalName : sessionId;
         return ResponseEntity.status(HttpStatus.CREATED).body(
                 tickets.issue(new SseTicketService.TicketClaims(
                         context.companyId(), context.userId(), principalName, session)));
@@ -219,6 +228,28 @@ public class NotificationStreamController {
             }
         }
         return Math.max(parameter, 0L);
+    }
+
+    private static String normalizeSessionId(String value, String fallback) {
+        String normalized = value == null ? "" : value.trim();
+        if (normalized.isBlank()) {
+            normalized = fallback == null ? "" : fallback.trim();
+        }
+        normalized = normalized.replaceAll("[\\p{Cntrl}]", "");
+        if (normalized.length() > MAX_SESSION_ID_LENGTH) {
+            normalized = normalized.substring(0, MAX_SESSION_ID_LENGTH);
+        }
+        return normalized;
+    }
+
+    private static String sessionFingerprint(String sessionId) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(sessionId.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(digest, 0, 12);
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException("SHA-256 is unavailable", impossible);
+        }
     }
 
     private void requireStreamEnabled() {

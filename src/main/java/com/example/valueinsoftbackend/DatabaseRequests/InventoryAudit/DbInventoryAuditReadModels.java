@@ -7,10 +7,15 @@ import com.example.valueinsoftbackend.Model.InventoryAudit.InventoryAuditSummary
 import com.example.valueinsoftbackend.Model.Request.InventoryAudit.InventoryAuditSearchRequest;
 import com.example.valueinsoftbackend.util.TenantSqlIdentifiers;
 import org.springframework.jdbc.core.RowMapper;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
+import javax.sql.DataSource;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
@@ -54,9 +59,15 @@ public class DbInventoryAuditReadModels {
             );
 
     private final NamedParameterJdbcTemplate namedParameterJdbcTemplate;
+    private final NamedParameterJdbcTemplate exportJdbcTemplate;
 
-    public DbInventoryAuditReadModels(NamedParameterJdbcTemplate namedParameterJdbcTemplate) {
+    public DbInventoryAuditReadModels(NamedParameterJdbcTemplate namedParameterJdbcTemplate,
+                                      DataSource dataSource,
+                                      @Value("${inventory.audit.export.fetch-size:500}") int exportFetchSize) {
         this.namedParameterJdbcTemplate = namedParameterJdbcTemplate;
+        JdbcTemplate exportTemplate = new JdbcTemplate(dataSource);
+        exportTemplate.setFetchSize(Math.max(50, exportFetchSize));
+        this.exportJdbcTemplate = new NamedParameterJdbcTemplate(exportTemplate);
     }
 
     public InventoryAuditPageResponse search(InventoryAuditSearchRequest request) {
@@ -174,6 +185,7 @@ public class DbInventoryAuditReadModels {
         );
     }
 
+    @Transactional(readOnly = true, propagation = Propagation.REQUIRES_NEW)
     public void streamRows(InventoryAuditSearchRequest request, Consumer<InventoryAuditRow> rowConsumer) {
         MapSqlParameterSource params = buildParams(request);
         String baseSql = buildBaseAuditSql(request.getCompanyId());
@@ -184,7 +196,7 @@ public class DbInventoryAuditReadModels {
                                FROM audit_base
                                """ + whereClause + buildOrderBy(request);
 
-        namedParameterJdbcTemplate.query(sql, params, rs -> {
+        exportJdbcTemplate.query(sql, params, rs -> {
             int rowNum = 0;
             while (rs.next()) {
                 rowConsumer.accept(AUDIT_ROW_MAPPER.mapRow(rs, rowNum++));

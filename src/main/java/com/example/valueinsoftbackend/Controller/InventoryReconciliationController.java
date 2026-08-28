@@ -17,7 +17,7 @@ import java.security.Principal;
 
 @RestController
 @Validated
-@RequestMapping("/api/inventory/reconciliation")
+@RequestMapping({"/api/inventory/reconciliation", "/api/v2/inventory/reconciliation"})
 public class InventoryReconciliationController {
 
     private final InventoryReconciliationService reconciliationService;

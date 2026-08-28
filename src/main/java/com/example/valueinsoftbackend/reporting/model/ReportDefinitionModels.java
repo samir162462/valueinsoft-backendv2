@@ -77,7 +77,18 @@ public final class ReportDefinitionModels {
                               boolean sortable,
                               boolean anomalyEnabled,
                               String drillReportKey,
+                              String drillFilterKey,
                               int sortOrder) {
+
+        /**
+         * A drill link is only usable when both halves are present — the
+         * target report and the filter on it that receives the clicked value.
+         * A DB check constraint enforces the pairing; this is the read side.
+         */
+        public boolean hasDrill() {
+            return drillReportKey != null && !drillReportKey.isBlank()
+                    && drillFilterKey != null && !drillFilterKey.isBlank();
+        }
 
         public boolean isMeasure() {
             return role == FieldRole.MEASURE;
@@ -142,7 +153,23 @@ public final class ReportDefinitionModels {
                                String basePredicate,
                                String dateColumn,
                                String branchColumn,
-                               boolean branchAllowsNull) {
+                               boolean branchAllowsNull,
+                               String scopeMode,
+                               String companyColumn) {
+
+        /**
+         * True when this source reads public tables keyed by {@code company_id}
+         * rather than a per-tenant schema.
+         *
+         * <p>The two modes have different isolation mechanisms and the engine
+         * must apply the right one: a schema-isolated source gets a branch
+         * predicate, a company-keyed source gets a company predicate. Applying
+         * neither would read every tenant's rows, which is why a DB check
+         * constraint refuses a source that declares neither.
+         */
+        public boolean isCompanyScoped() {
+            return "company".equals(scopeMode);
+        }
     }
 
     /** A complete, resolved report definition. */

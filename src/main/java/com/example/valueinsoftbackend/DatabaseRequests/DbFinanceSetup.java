@@ -709,6 +709,18 @@ public class DbFinanceSetup {
         return periodIds.isEmpty() ? null : periodIds.getFirst();
     }
 
+    public UUID ensureStandardPostingFiscalPeriodForDate(int companyId,
+                                                         LocalDate postingDate,
+                                                         String currencyCode) {
+        return jdbcTemplate.queryForObject(
+                "SELECT public.ensure_standard_finance_fiscal_period(?, ?, ?)",
+                UUID.class,
+                companyId,
+                postingDate,
+                currencyCode
+        );
+    }
+
     public FinanceFiscalPeriodItem getFiscalPeriodById(int companyId, UUID fiscalPeriodId) {
         return namedParameterJdbcTemplate.queryForObject(
                 "SELECT fiscal_period_id, company_id, fiscal_year_id, period_number, name, start_date, end_date, status, " +

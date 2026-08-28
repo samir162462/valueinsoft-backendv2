@@ -14,6 +14,8 @@ import com.example.valueinsoftbackend.Model.Request.InventoryWorkspace.Inventory
 import com.example.valueinsoftbackend.Service.inventory.InventoryWorkspaceService;
 import com.example.valueinsoftbackend.Service.security.AuthorizationService;
 import com.example.valueinsoftbackend.Service.security.TenantScopeGuard;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -32,7 +34,8 @@ import java.util.ArrayList;
 
 @RestController
 @Validated
-@RequestMapping("/api/inventory")
+@RequestMapping({"/api/inventory", "/api/v2/inventory"})
+@Tag(name = "Inventory API v2", description = "Inventory catalog, movement analysis, and saved views")
 public class InventoryWorkspaceController {
 
     private final InventoryWorkspaceService inventoryWorkspaceService;
@@ -48,6 +51,7 @@ public class InventoryWorkspaceController {
     }
 
     @PostMapping("/quick-find")
+    @Operation(summary = "Find inventory by barcode, serial, IMEI, product ID, or text")
     public InventoryQuickFindResponse quickFind(Principal principal,
                                                 @Valid @RequestBody InventoryQuickFindRequest request) {
         TenantScopeGuard.ResolvedTenantScope scope = authorize(
@@ -64,6 +68,7 @@ public class InventoryWorkspaceController {
     }
 
     @PostMapping("/catalog/search")
+    @Operation(summary = "Search the paginated inventory catalog")
     public InventoryCatalogBrowseResponse browseCatalog(Principal principal,
                                                         @Valid @RequestBody InventoryCatalogBrowseRequest request) {
         TenantScopeGuard.ResolvedTenantScope scope = authorize(
@@ -85,12 +90,14 @@ public class InventoryWorkspaceController {
             response.getData().forEach(item -> {
                 item.setBuyPrice(null);
                 item.setUnitCosts(null);
+                item.setMarginPct(null);
             });
         }
         return response;
     }
 
     @PostMapping("/analysis/search")
+    @Operation(summary = "Search paginated inventory movements and KPIs")
     public InventoryAnalysisResponse analyzeInventory(Principal principal,
                                                       @Valid @RequestBody InventoryAnalysisRequest request) {
         authorize(principal, request.getCompanyId(), request.getBranchId(), "inventory.item.read");
@@ -199,7 +206,8 @@ public class InventoryWorkspaceController {
         boolean costSortRequested = sortField != null
                 && ("buyPrice".equalsIgnoreCase(sortField)
                 || "buyingPrice".equalsIgnoreCase(sortField)
-                || "cost".equalsIgnoreCase(sortField));
+                || "cost".equalsIgnoreCase(sortField)
+                || "margin".equalsIgnoreCase(sortField));
         return costFilterRequested || costSortRequested;
     }
 
@@ -210,11 +218,13 @@ public class InventoryWorkspaceController {
         if (response.getExactMatch() != null && response.getExactMatch().getProduct() != null) {
             response.getExactMatch().getProduct().setBuyPrice(null);
             response.getExactMatch().getProduct().setUnitCosts(null);
+            response.getExactMatch().getProduct().setMarginPct(null);
         }
         if (response.getFallbackMatches() != null) {
             response.getFallbackMatches().forEach(item -> {
                 item.setBuyPrice(null);
                 item.setUnitCosts(null);
+                item.setMarginPct(null);
             });
         }
     }

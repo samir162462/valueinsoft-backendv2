@@ -1,16 +1,20 @@
 package com.example.valueinsoftbackend.Controller.posController;
 
 
+import com.example.valueinsoftbackend.Config.EndpointOwnership;
 import com.example.valueinsoftbackend.Model.Product;
 import com.example.valueinsoftbackend.Model.ProductFilter;
 import com.example.valueinsoftbackend.Model.Request.ProductCatalogExportRequest;
 import com.example.valueinsoftbackend.Model.Request.Inventory.ProductTrackingTypeChangeRequest;
+import com.example.valueinsoftbackend.Model.Request.PosQuickItemRequest;
 import com.example.valueinsoftbackend.Model.ResponseModel.ProductOperationResponse;
 import com.example.valueinsoftbackend.Model.Util.ProductUtilNames;
 import com.example.valueinsoftbackend.Service.security.AuthorizationService;
 import com.example.valueinsoftbackend.Service.inventory.InventoryTemplateMetadataService;
 import com.example.valueinsoftbackend.Service.product.ProductCatalogExportService;
 import com.example.valueinsoftbackend.Service.product.ProductService;
+import com.example.valueinsoftbackend.Service.operations.HeavyOperationAdmissionController;
+import com.example.valueinsoftbackend.Service.operations.HeavyOperationAdmissionController.Operation;
 import com.example.valueinsoftbackend.Service.SerializedInventoryService;
 import com.example.valueinsoftbackend.util.PageHandler;
 import lombok.extern.slf4j.Slf4j;
@@ -41,18 +45,21 @@ public class ProductController {
     private final SerializedInventoryService serializedInventoryService;
     private final AuthorizationService authorizationService;
     private final ProductCatalogExportService productCatalogExportService;
+    private final HeavyOperationAdmissionController heavyOperations;
 
     @Autowired
     public ProductController(ProductService productService,
                              InventoryTemplateMetadataService inventoryTemplateMetadataService,
                              SerializedInventoryService serializedInventoryService,
                              AuthorizationService authorizationService,
-                             ProductCatalogExportService productCatalogExportService) {
+                             ProductCatalogExportService productCatalogExportService,
+                             HeavyOperationAdmissionController heavyOperations) {
         this.productService = productService;
         this.inventoryTemplateMetadataService = inventoryTemplateMetadataService;
         this.serializedInventoryService = serializedInventoryService;
         this.authorizationService = authorizationService;
         this.productCatalogExportService = productCatalogExportService;
+        this.heavyOperations = heavyOperations;
     }
 
     @RequestMapping(path = "/search/{searchType}/{companyId}/{branchId}/{text}/{selectedPageNumber}", method = RequestMethod.GET)
@@ -123,7 +130,9 @@ public class ProductController {
     @PostMapping("/export/excel")
     public ResponseEntity<StreamingResponseBody> exportProductsExcel(@Valid @RequestBody ProductCatalogExportRequest request,
                                                                      Principal principal) {
-        StreamingResponseBody body = outputStream -> productCatalogExportService.writeExcel(principal.getName(), request, outputStream);
+        authorizeCatalogExport(principal, request);
+        StreamingResponseBody body = heavyOperations.stream(request.getCompanyId(), Operation.XLSX,
+                outputStream -> productCatalogExportService.writeExcel(principal.getName(), request, outputStream));
         return ResponseEntity.ok()
                 .contentType(MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
                 .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment().filename(buildExportFileName(request, "xlsx")).build().toString())
@@ -133,11 +142,20 @@ public class ProductController {
     @PostMapping("/export/pdf")
     public ResponseEntity<StreamingResponseBody> exportProductsPdf(@Valid @RequestBody ProductCatalogExportRequest request,
                                                                    Principal principal) {
-        StreamingResponseBody body = outputStream -> productCatalogExportService.writePdf(principal.getName(), request, outputStream);
+        authorizeCatalogExport(principal, request);
+        StreamingResponseBody body = heavyOperations.stream(request.getCompanyId(), Operation.PDF,
+                outputStream -> productCatalogExportService.writePdf(principal.getName(), request, outputStream));
         return ResponseEntity.ok()
                 .contentType(MediaType.APPLICATION_PDF)
                 .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment().filename(buildExportFileName(request, "pdf")).build().toString())
                 .body(body);
+    }
+
+    private void authorizeCatalogExport(Principal principal, ProductCatalogExportRequest request) {
+        authorizationService.assertAuthenticatedCapability(principal.getName(), request.getCompanyId(),
+                request.getBranchId(), "inventory.item.read");
+        authorizationService.assertAuthenticatedCapability(principal.getName(), request.getCompanyId(),
+                request.getBranchId(), "inventory.pricing.cost.read");
     }
 
     @GetMapping("{companyId}/{branchId}/{productId}")
@@ -168,6 +186,32 @@ public class ProductController {
         ProductOperationResponse response = productService.addProduct(newProProduct, branchId, companyId);
         log.debug("Created product payload for company {} branch {}", companyId, branchId);
         return ResponseEntity.status(HttpStatus.CREATED).body(response);
+    }
+
+    @PostMapping("{companyId}/{branchId}/quick-items")
+    @EndpointOwnership(
+            consumer = EndpointOwnership.Consumer.BRANCH_UI,
+            owner = "pos-sales",
+            capability = "pos.sale.create",
+            dataScope = EndpointOwnership.DataScope.COMPANY_BRANCH
+    )
+    public ResponseEntity<Product> savePosQuickItem(@Valid @RequestBody PosQuickItemRequest request,
+                                                    @PathVariable @Positive int branchId,
+                                                    @PathVariable @Positive int companyId,
+                                                    Principal principal) {
+        authorizationService.assertAuthenticatedCapability(
+                principal.getName(),
+                companyId,
+                branchId,
+                "pos.sale.create"
+        );
+        Product quickItem = productService.savePosQuickItem(
+                request.getName(),
+                request.getPrice(),
+                branchId,
+                companyId
+        );
+        return ResponseEntity.status(HttpStatus.CREATED).body(quickItem);
     }
 
     @PutMapping("{companyId}/{branchId}/editProduct")

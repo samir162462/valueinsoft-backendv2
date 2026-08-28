@@ -136,6 +136,70 @@ public final class TenantSqlIdentifiers {
         return companySchema(companyId) + ".inventory_operation_idempotency";
     }
 
+    public static String inventoryDocumentTable(long companyId) {
+        return companySchema(companyId) + ".inventory_document";
+    }
+
+    public static String inventoryDocumentLineTable(long companyId) {
+        return companySchema(companyId) + ".inventory_document_line";
+    }
+
+    public static String inventoryDocumentAttachmentTable(long companyId) {
+        return companySchema(companyId) + ".inventory_document_attachment";
+    }
+
+    public static String inventoryDocumentApprovalTable(long companyId) {
+        return companySchema(companyId) + ".inventory_document_approval";
+    }
+
+    public static String inventoryDocumentActivityTable(long companyId) {
+        return companySchema(companyId) + ".inventory_document_activity";
+    }
+
+    public static String inventoryDocumentCommandTable(long companyId) {
+        return companySchema(companyId) + ".inventory_document_command";
+    }
+
+    public static String inventoryDocumentNumberSequenceTable(long companyId) {
+        return companySchema(companyId) + ".inventory_document_number_sequence";
+    }
+
+    public static String inventoryDocumentFinanceOutboxTable(long companyId) {
+        return companySchema(companyId) + ".inventory_document_finance_outbox";
+    }
+
+    public static String inventoryProductDraftTable(long companyId) {
+        return companySchema(companyId) + ".inventory_product_draft";
+    }
+
+    public static String inventoryProductDraftActivityTable(long companyId) {
+        return companySchema(companyId) + ".inventory_product_draft_activity";
+    }
+
+    public static String inventoryProductDraftCommandTable(long companyId) {
+        return companySchema(companyId) + ".inventory_product_draft_command";
+    }
+
+    public static String inventoryProductDraftIdentifierTable(long companyId) {
+        return companySchema(companyId) + ".inventory_product_draft_identifier";
+    }
+
+    public static String inventoryDocumentProductDraftTable(long companyId) {
+        return companySchema(companyId) + ".inventory_document_product_draft";
+    }
+
+    public static String inventoryProductDraftReceiptDetailTable(long companyId) {
+        return companySchema(companyId) + ".inventory_product_draft_receipt_detail";
+    }
+
+    public static String inventoryProductDraftSerialTable(long companyId) {
+        return companySchema(companyId) + ".inventory_product_draft_serial";
+    }
+
+    public static String inventoryProductDraftImportItemTable(long companyId) {
+        return companySchema(companyId) + ".inventory_product_draft_import_item";
+    }
+
     public static String inventoryImportBatchTable(int companyId) {
         return companySchema(companyId) + ".inventory_import_batch";
     }
@@ -210,6 +274,50 @@ public final class TenantSqlIdentifiers {
 
     public static String inventoryProductAttributeValueTable(int companyId) {
         return companySchema(companyId) + ".inventory_product_attribute_value";
+    }
+
+    public static String inventoryUnitTemplateAuditTable(long companyId) {
+        return companySchema(companyId) + ".inventory_unit_template_audit";
+    }
+
+    public static String inventoryBrandTable(int companyId) {
+        return companySchema(companyId) + ".inventory_brand";
+    }
+
+    public static String inventoryTagTable(int companyId) {
+        return companySchema(companyId) + ".inventory_tag";
+    }
+
+    public static String inventoryProductTagTable(int companyId) {
+        return companySchema(companyId) + ".inventory_product_tag";
+    }
+
+    public static String inventoryProductUomOptionTable(int companyId) {
+        return companySchema(companyId) + ".inventory_product_uom_option";
+    }
+
+    public static String inventoryUomUnitTable(int companyId) {
+        return companySchema(companyId) + ".inventory_uom_unit";
+    }
+
+    public static String inventoryProductBarcodeTable(int companyId) {
+        return companySchema(companyId) + ".inventory_product_barcode";
+    }
+
+    public static String inventoryProductAttachmentTable(int companyId) {
+        return companySchema(companyId) + ".inventory_product_attachment";
+    }
+
+    public static String inventoryProductRelationTable(int companyId) {
+        return companySchema(companyId) + ".inventory_product_relation";
+    }
+
+    public static String inventoryProductComponentTable(int companyId) {
+        return companySchema(companyId) + ".inventory_product_component";
+    }
+
+    public static String inventoryCatalogAuditTable(int companyId) {
+        return companySchema(companyId) + ".inventory_catalog_audit";
     }
 
     public static String shiftPeriodTable(int companyId) {

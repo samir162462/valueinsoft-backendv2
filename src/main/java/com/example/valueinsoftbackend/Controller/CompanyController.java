@@ -2,6 +2,7 @@ package com.example.valueinsoftbackend.Controller;
 
 import lombok.extern.slf4j.Slf4j;
 
+import com.example.valueinsoftbackend.Config.EndpointOwnership;
 import com.example.valueinsoftbackend.Model.Company;
 import com.example.valueinsoftbackend.Model.Request.CreateCompanyRequest;
 import com.example.valueinsoftbackend.Model.Request.UpdateCompanyImageRequest;
@@ -37,11 +38,23 @@ public class CompanyController {
     }
 
     @RequestMapping(value = "/getCompany", method = RequestMethod.GET)
+    @EndpointOwnership(
+            consumer = EndpointOwnership.Consumer.COMPANY_UI,
+            owner = "company-session-bootstrap",
+            capability = "profile.self.read",
+            dataScope = EndpointOwnership.DataScope.COMPANY
+    )
     @ResponseBody
     public Company getPersonsByNames(
-            @RequestParam("id") String id
+            @RequestParam("id") String id,
+            Principal principal
 
     ) {
+        authorizationService.assertSelfCapability(
+                principal.getName(),
+                id,
+                "profile.self.read"
+        );
         return companyService.getCompanyForOwnerUserName(id);
     }
 
@@ -72,15 +85,34 @@ public class CompanyController {
     }
 
     @RequestMapping(value = "/getCompanyById", method = RequestMethod.GET)
+    @EndpointOwnership(
+            consumer = EndpointOwnership.Consumer.COMPANY_UI,
+            owner = "company-settings",
+            capability = "company.settings.read",
+            dataScope = EndpointOwnership.DataScope.COMPANY
+    )
     @ResponseBody
     public Company getCompanyById(
-            @RequestParam("id") @Positive int id
+            @RequestParam("id") @Positive int id,
+            Principal principal
 
     ) {
+        authorizationService.assertAuthenticatedCapability(
+                principal.getName(),
+                id,
+                null,
+                "company.settings.read"
+        );
         return companyService.getCompanyById(id);
     }
 
     @PostMapping("/saveCompany")
+    @EndpointOwnership(
+            consumer = EndpointOwnership.Consumer.PUBLIC,
+            owner = "public-company-onboarding",
+            capability = "anonymous.company.register",
+            dataScope = EndpointOwnership.DataScope.PUBLIC
+    )
     public Company newCompany(@Valid @RequestBody CreateCompanyRequest request) {
         return companyService.createCompany(request);
 

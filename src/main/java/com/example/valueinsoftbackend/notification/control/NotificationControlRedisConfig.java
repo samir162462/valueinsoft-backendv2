@@ -1,6 +1,7 @@
 package com.example.valueinsoftbackend.notification.control;
 
 import com.example.valueinsoftbackend.notification.config.NotificationControlProperties;
+import com.example.valueinsoftbackend.notification.config.ResilientRedisMessageListenerContainer;
 import com.example.valueinsoftbackend.notification.config.NotificationResourceSaverProperties;
 import com.example.valueinsoftbackend.notification.scheduler.NotificationWorkSignal;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -23,7 +24,8 @@ public class NotificationControlRedisConfig {
             NotificationResourceSaverProperties resourceSaverProperties,
             NotificationOperatingWindowService operatingWindow,
             NotificationWorkSignal workSignal) {
-        RedisMessageListenerContainer container = new RedisMessageListenerContainer();
+        RedisMessageListenerContainer container =
+                new ResilientRedisMessageListenerContainer("Notification control");
         container.setConnectionFactory(connectionFactory);
         container.addMessageListener(
                 (message, pattern) -> controlService.refresh(),

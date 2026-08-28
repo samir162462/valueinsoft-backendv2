@@ -16,6 +16,7 @@ Primary packages: `car_workshop`, `mobile_shop`
 - [x] Existing-tenant audit and safe remediation path.
 - [x] Backend, frontend, and empty-PostgreSQL Flyway automated verification.
 - [x] Production hotfix: onboarding status constraint accepts `awaiting_payment` and `completed` (Flyway V217).
+- [x] Standard current-year finance calendar is created through December 31 when onboarding or billing finds no configured calendar (Flyway V218); locked/custom calendars remain protected.
 - [ ] Live unpaid/paid end-to-end matrix against a configured payment provider and deployable runtime.
 
 Items are checked only after the corresponding implementation and focused verification are complete.

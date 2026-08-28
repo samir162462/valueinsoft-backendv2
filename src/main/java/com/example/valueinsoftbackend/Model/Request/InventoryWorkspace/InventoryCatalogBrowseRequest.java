@@ -4,6 +4,8 @@ import com.example.valueinsoftbackend.Model.InventoryWorkspace.InventoryCatalogF
 import com.example.valueinsoftbackend.Model.InventoryWorkspace.InventorySort;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
@@ -22,7 +24,11 @@ public class InventoryCatalogBrowseRequest {
     private Integer companyId;
 
     private String query;
+    @Min(1)
     private Integer page = 1;
+
+    @Min(1)
+    @Max(200)
     private Integer pageSize = 25;
 
     @Valid

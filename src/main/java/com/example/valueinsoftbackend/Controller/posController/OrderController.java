@@ -7,6 +7,8 @@ import com.example.valueinsoftbackend.Model.Request.BounceBackOrderRequest;
 import com.example.valueinsoftbackend.Model.Request.CreateOrderRequest;
 import com.example.valueinsoftbackend.Model.Request.OrderPeriodRequest;
 import com.example.valueinsoftbackend.Model.Response.CreateOrderResult;
+import com.example.valueinsoftbackend.Model.Response.OrderHeaderPageResponse;
+import com.example.valueinsoftbackend.Service.OrderHistoryService;
 import com.example.valueinsoftbackend.Service.finance.PaymentTypeClassifier;
 import com.example.valueinsoftbackend.Service.security.AuthorizationService;
 import com.example.valueinsoftbackend.Service.security.TenantScopeGuard;
@@ -16,11 +18,15 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.format.annotation.DateTimeFormat;
 
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Positive;
 import java.math.BigDecimal;
 import java.security.Principal;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 
 @RestController
@@ -30,6 +36,7 @@ public class OrderController {
 
     private final DbPosOrder dbPosOrder;
     private final OrderService orderService;
+    private final OrderHistoryService orderHistoryService;
     private final AuthorizationService authorizationService;
     private final TenantScopeGuard tenantScopeGuard;
     private NotificationPilotIntegrationService notificationPilotIntegrationService;
@@ -37,10 +44,12 @@ public class OrderController {
     @Autowired
     public OrderController(DbPosOrder dbPosOrder,
                            OrderService orderService,
+                           OrderHistoryService orderHistoryService,
                            AuthorizationService authorizationService,
                            TenantScopeGuard tenantScopeGuard) {
         this.dbPosOrder = dbPosOrder;
         this.orderService = orderService;
+        this.orderHistoryService = orderHistoryService;
         this.authorizationService = authorizationService;
         this.tenantScopeGuard = tenantScopeGuard;
     }
@@ -84,6 +93,60 @@ public class OrderController {
         CreateOrderResult result = orderService.createOrder(newOrderShiftIn, scope.companyId());
         notifyPosPayment(scope.companyId(), newOrderShiftIn, result, principal.getName());
         return ResponseEntity.status(result.idempotencyHit() ? 200 : 201).body(result);
+    }
+
+    @GetMapping("/v2/pos/{companyId}/orders")
+    public OrderHeaderPageResponse orderHeadersByPeriod(
+            @PathVariable @Positive int companyId,
+            @RequestParam @Positive int branchId,
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime from,
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime to,
+            @RequestParam(required = false) @Positive Integer cursor,
+            @RequestParam(defaultValue = "50") @Min(1) @Max(200) Integer size,
+            Principal principal) {
+        TenantScopeGuard.ResolvedTenantScope scope =
+                requireOrderReadScope(companyId, branchId, principal);
+        return orderHistoryService.byPeriod(
+                scope.companyId(), branchId, from, to, cursor, size);
+    }
+
+    @GetMapping("/v2/pos/{companyId}/clients/{clientId}/orders")
+    public OrderHeaderPageResponse orderHeadersByClient(
+            @PathVariable @Positive int companyId,
+            @PathVariable @Positive int clientId,
+            @RequestParam @Positive int branchId,
+            @RequestParam(required = false) @Positive Integer cursor,
+            @RequestParam(defaultValue = "50") @Min(1) @Max(200) Integer size,
+            Principal principal) {
+        TenantScopeGuard.ResolvedTenantScope scope =
+                requireOrderReadScope(companyId, branchId, principal);
+        return orderHistoryService.byClient(
+                scope.companyId(), branchId, clientId, cursor, size);
+    }
+
+    @GetMapping("/v2/pos/{companyId}/shifts/{shiftId}/orders")
+    public OrderHeaderPageResponse orderHeadersByShift(
+            @PathVariable @Positive int companyId,
+            @PathVariable @Positive int shiftId,
+            @RequestParam @Positive int branchId,
+            @RequestParam(required = false) @Positive Integer cursor,
+            @RequestParam(defaultValue = "50") @Min(1) @Max(200) Integer size,
+            Principal principal) {
+        TenantScopeGuard.ResolvedTenantScope scope =
+                requireOrderReadScope(companyId, branchId, principal);
+        return orderHistoryService.byShift(
+                scope.companyId(), branchId, shiftId, cursor, size);
+    }
+
+    private TenantScopeGuard.ResolvedTenantScope requireOrderReadScope(
+            int companyId,
+            int branchId,
+            Principal principal) {
+        TenantScopeGuard.ResolvedTenantScope scope =
+                tenantScopeGuard.requireScope(principal.getName(), companyId, branchId);
+        authorizationService.assertAuthenticatedCapability(
+                principal.getName(), scope.companyId(), branchId, "pos.sale.read");
+        return scope;
     }
 
     private void notifyPosPayment(int companyId,
@@ -131,14 +194,21 @@ public class OrderController {
     }
 
     @RequestMapping(path = "/getOrdersByClientId/{companyId}/{branchId}/{clientId}", method = RequestMethod.GET)
-    public ArrayList<Order> getOrdersByClientId(@PathVariable @Positive int clientId,
-                                                @PathVariable @Positive int branchId,
-                                                @PathVariable @Positive int companyId,
-                                                Principal principal) {
+    public ResponseEntity<ArrayList<Order>> getOrdersByClientId(@PathVariable @Positive int clientId,
+                                                                @PathVariable @Positive int branchId,
+                                                                @PathVariable @Positive int companyId,
+                                                                Principal principal) {
         TenantScopeGuard.ResolvedTenantScope scope =
                 tenantScopeGuard.requireScope(principal.getName(), companyId, branchId);
         authorizationService.assertAuthenticatedCapability(principal.getName(), scope.companyId(), branchId, "pos.sale.read");
-        return dbPosOrder.getOrdersByClientId(clientId, branchId, scope.companyId());
+        ArrayList<Order> orders = dbPosOrder.getOrdersByClientId(clientId, branchId, scope.companyId());
+        String successor = "/Order/v2/pos/" + scope.companyId() + "/clients/" + clientId
+                + "/orders?branchId=" + branchId;
+        return ResponseEntity.ok()
+                .header("Deprecation", "true")
+                .header("Sunset", "Wed, 30 Sep 2026 23:59:59 GMT")
+                .header("Link", "<" + successor + ">; rel=\"successor-version\"")
+                .body(orders);
     }
 
     @GetMapping("/{companyId}/search/{branchId}")

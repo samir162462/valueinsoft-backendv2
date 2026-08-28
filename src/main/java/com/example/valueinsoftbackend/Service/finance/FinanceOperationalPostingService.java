@@ -643,6 +643,13 @@ public class FinanceOperationalPostingService {
         LocalDate postingDate = creditTime.toLocalDateTime().toLocalDate();
         UUID fiscalPeriodId = dbFinanceSetup.findPostingFiscalPeriodIdForDate(companyId, postingDate);
         if (fiscalPeriodId == null) {
+            fiscalPeriodId = dbFinanceSetup.ensureStandardPostingFiscalPeriodForDate(
+                    companyId,
+                    postingDate,
+                    currencyCode
+            );
+        }
+        if (fiscalPeriodId == null) {
             throw new ApiException(
                     HttpStatus.CONFLICT,
                     "FINANCE_POSTING_PERIOD_NOT_FOUND",

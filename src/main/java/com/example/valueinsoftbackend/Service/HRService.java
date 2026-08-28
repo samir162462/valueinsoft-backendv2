@@ -18,6 +18,8 @@ import com.example.valueinsoftbackend.Model.HR.EmployeeShift;
 import com.example.valueinsoftbackend.Model.HR.Shift;
 import com.example.valueinsoftbackend.Model.User;
 import com.example.valueinsoftbackend.notification.producer.NotificationPilotIntegrationService;
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -38,13 +40,30 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.TimeUnit;
 
 @Service
 public class HRService {
 
     private static final String SYSTEM_ACTOR = "attendance-system";
     private static final int CLOCK_OUT_GRACE_MINUTES = 5;
+    /**
+     * Hard ceiling for a single attendance session. A forgotten clock-out must never
+     * accumulate indefinitely, so any open session older than this is auto-closed at
+     * exactly {@code clockIn + MAX_SESSION_HOURS} and the surplus is discarded.
+     */
+    static final int MAX_SESSION_HOURS = 18;
+    static final long MAX_SESSION_MILLIS = MAX_SESSION_HOURS * 3_600_000L;
+    private static final String AUTO_CLOSE_SOURCE = "system-auto-close";
+    private static final long TENANT_SWEEP_INTERVAL_MILLIS = 15 * 60_000L;
     private static final List<String> ALLOWED_ACTIONS = List.of("CLOCK_IN", "CLOCK_OUT", "BREAK_START", "BREAK_END");
+
+    /** Last tenant-wide expired-session sweep, so real traffic triggers it at most every 15 min. */
+    private final Cache<Integer, AtomicLong> lastTenantSweepAt = Caffeine.newBuilder()
+            .maximumSize(10_000)
+            .expireAfterAccess(24, TimeUnit.HOURS)
+            .build();
 
     private final DbHR dbHR;
     private final DbUsers dbUsers;
@@ -375,7 +394,11 @@ public class HRService {
         if (elapsed < 0 || elapsed > 36 * 60) {
             return attendance.getWorkingMinutes();
         }
-        return Math.max(0, attendance.getWorkingMinutes() + (int) elapsed);
+        // Never project past the session ceiling: the server auto-closes at that point,
+        // so reporting more would contradict what gets written to the daily summary.
+        long sessionMinutes = Duration.between(attendance.getClockIn().toLocalDateTime(), now).toMinutes();
+        int cap = (int) Math.min(MAX_SESSION_HOURS * 60L, Math.max(0, sessionMinutes));
+        return Math.min(cap, Math.max(0, attendance.getWorkingMinutes() + (int) elapsed));
     }
 
     private String classifyAttendanceDay(int userId, LocalDate date, LocalDate today, LocalDateTime now,
@@ -441,8 +464,7 @@ public class HRService {
             throw new ApiException(HttpStatus.UNAUTHORIZED, "INVALID_CREDENTIALS", "Invalid employee code or PIN");
         }
         dbHR.lockAttendanceUser(companyId, employee.getUserId());
-        AttendanceDay openDay = dbHR.getOpenAttendanceDayByUser(companyId, branchId, employee.getUserId());
-        LocalDate attendanceDate = openDay == null ? LocalDate.now() : openDay.getAttendanceDate().toLocalDate();
+        LocalDate attendanceDate = resolveWorkingAttendanceDate(companyId, branchId, employee);
         AttendanceSelfStatus before = buildSelfStatus(companyId, branchId, employee, attendanceDate);
         assertAvailableAction(before, normalizedAction);
         saveAttendanceAction(companyId, branchId, employee, attendanceDate, normalizedAction, source, deviceId, ipAddress, userAgent, "kiosk");
@@ -475,9 +497,93 @@ public class HRService {
         if (employee == null) {
             return ineligibleStatus(companyId, branchId, user.getUserId(), "USER_NOT_SYNCHRONIZED");
         }
+        sweepExpiredAttendanceSessionsIfDue(companyId);
+        return buildSelfStatus(companyId, branchId, employee,
+                resolveWorkingAttendanceDate(companyId, branchId, employee));
+    }
+
+    /**
+     * Returns the attendance day the employee is currently working against, first
+     * retiring any session that has already outlived {@link #MAX_SESSION_HOURS}. Once
+     * the stale session is closed the employee falls back to today, so the UI offers
+     * clock-in again instead of a clock-out that can never succeed.
+     */
+    private LocalDate resolveWorkingAttendanceDate(int companyId, int branchId, Employee employee) {
         AttendanceDay openDay = dbHR.getOpenAttendanceDayByUser(companyId, branchId, employee.getUserId());
-        LocalDate attendanceDate = openDay == null ? LocalDate.now() : openDay.getAttendanceDate().toLocalDate();
-        return buildSelfStatus(companyId, branchId, employee, attendanceDate);
+        if (openDay == null || openDay.getAttendanceDate() == null) return LocalDate.now();
+        if (!isSessionExpired(openDay)) return openDay.getAttendanceDate().toLocalDate();
+
+        recalculateDailySummary(companyId, branchId, employee.getId(), openDay.getAttendanceDate().toLocalDate());
+        AttendanceDay stillOpen = dbHR.getOpenAttendanceDayByUser(companyId, branchId, employee.getUserId());
+        return stillOpen == null || stillOpen.getAttendanceDate() == null
+                ? LocalDate.now()
+                : stillOpen.getAttendanceDate().toLocalDate();
+    }
+
+    private boolean isSessionExpired(AttendanceDay day) {
+        return day != null && day.getClockIn() != null && day.getClockOut() == null
+                && System.currentTimeMillis() - day.getClockIn().getTime() > MAX_SESSION_MILLIS;
+    }
+
+    /**
+     * Sweeps a whole tenant for sessions left open past the maximum length, closing the
+     * ones belonging to employees who never came back to clock out themselves.
+     *
+     * <p>Deliberately not wrapped in a single transaction or an advisory lock: each day is
+     * recalculated independently from its own log history, so the work is idempotent and a
+     * concurrent sweep can at worst write a duplicate audit row that the aggregator ignores.
+     * One long transaction over every stale day in a tenant would be far more costly.
+     */
+    public int closeExpiredAttendanceSessions(int companyId) {
+        Timestamp cutoff = new Timestamp(System.currentTimeMillis() - MAX_SESSION_MILLIS);
+        int closed = 0;
+        for (AttendanceDay day : dbHR.getExpiredOpenAttendanceDays(companyId, cutoff)) {
+            if (day.getAttendanceDate() == null) continue;
+            try {
+                recalculateDailySummary(companyId, day.getBranchId(), day.getEmployeeId(),
+                        day.getAttendanceDate().toLocalDate());
+                closed++;
+            } catch (RuntimeException exception) {
+                // One unmappable employee must not abort the rest of the tenant's sweep.
+                logAutoCloseFailure(companyId, day.getEmployeeId(), exception);
+            }
+        }
+        return closed;
+    }
+
+    /**
+     * Runs the tenant sweep at most once per {@link #TENANT_SWEEP_INTERVAL_MILLIS}, piggybacked
+     * on real attendance traffic.
+     *
+     * <p>This application has no global {@code @EnableScheduling} — that is what lets the
+     * database suspend while the app is idle — so a background poller cannot be the primary
+     * mechanism here. Hanging the sweep off genuine requests keeps an idle deployment silent
+     * while still closing an absent employee's session as soon as any colleague uses attendance.
+     */
+    private void sweepExpiredAttendanceSessionsIfDue(int companyId) {
+        AtomicLong marker = lastTenantSweepAt.get(companyId, key -> new AtomicLong(0L));
+        long now = System.currentTimeMillis();
+        long previous = marker.get();
+        if (now - previous < TENANT_SWEEP_INTERVAL_MILLIS || !marker.compareAndSet(previous, now)) {
+            return;
+        }
+        try {
+            closeExpiredAttendanceSessions(companyId);
+        } catch (RuntimeException exception) {
+            // Never let housekeeping break the caller's status read.
+            logAutoCloseFailure(companyId, 0, exception);
+        }
+    }
+
+    long trackedTenantSweepCount() {
+        lastTenantSweepAt.cleanUp();
+        return lastTenantSweepAt.estimatedSize();
+    }
+
+    private void logAutoCloseFailure(int companyId, int employeeId, RuntimeException exception) {
+        System.getLogger(HRService.class.getName()).log(System.Logger.Level.WARNING,
+                "Attendance auto-close skipped companyId=" + companyId
+                        + " employeeId=" + employeeId + " reason=" + exception.getMessage());
     }
 
     @Transactional
@@ -571,10 +677,33 @@ public class HRService {
             throw new ApiException(HttpStatus.BAD_REQUEST, "USER_ID_REQUIRED", "Attendance must be linked to a company user");
         }
         Shift shift = dbHR.getActiveShiftForEmployee(companyId, employeeId, java.sql.Date.valueOf(date));
+        Timestamp now = new Timestamp(System.currentTimeMillis());
         Timestamp logWindowStart = Timestamp.valueOf(date.atStartOfDay());
-        Timestamp logWindowEnd = Timestamp.valueOf(date.plusDays(2).atStartOfDay());
+        // The window must always reach the present. A clock-out for a still-open day can
+        // legitimately land days later (overnight shift, forgotten clock-out); a fixed
+        // two-day window silently dropped those logs, leaving the session open forever.
+        Timestamp logWindowEnd = latest(
+                Timestamp.valueOf(date.plusDays(2).atStartOfDay()),
+                new Timestamp(now.getTime() + 60_000L));
         List<AttendanceLog> logs = dbHR.getAttendanceLogsBetween(companyId, employeeId, logWindowStart, logWindowEnd);
-        AttendanceAggregate aggregate = aggregateAttendance(date, logs, new Timestamp(System.currentTimeMillis()));
+        AttendanceAggregate aggregate = aggregateAttendance(date, logs, now);
+
+        // The aggregate capped an open session at MAX_SESSION_HOURS; persist the matching
+        // system clock-out so the audit trail agrees with the daily summary. The next
+        // recalculation reads that log as a normal clock-out, so this never double-writes.
+        if (aggregate.autoClosedAt() != null) {
+            AttendanceLog autoClose = new AttendanceLog();
+            autoClose.setCompanyId(companyId);
+            autoClose.setBranchId(branchId);
+            autoClose.setEmployeeId(employeeId);
+            autoClose.setUserId(employee.getUserId());
+            autoClose.setActionType("CLOCK_OUT");
+            autoClose.setActionTime(aggregate.autoClosedAt());
+            autoClose.setSource(AUTO_CLOSE_SOURCE);
+            autoClose.setRemarks("Session auto-closed after the " + MAX_SESSION_HOURS + "-hour maximum");
+            autoClose.setCreatedBy(SYSTEM_ACTOR);
+            dbHR.saveLog(autoClose);
+        }
 
         AttendanceDay day = dbHR.getAttendanceDay(companyId, employeeId, java.sql.Date.valueOf(date));
         if (day == null) {
@@ -611,6 +740,7 @@ public class HRService {
         Timestamp lastClockOut = null;
         Timestamp currentClockIn = null;
         Timestamp breakStart = null;
+        Timestamp autoClosedAt = null;
         long currentSessionBreakMillis = 0;
         long totalBreakMillis = 0;
         long totalWorkingMillis = 0;
@@ -645,14 +775,19 @@ public class HRService {
                     }
                 }
                 case "CLOCK_OUT" -> {
+                    // Clamp a late clock-out to the maximum session length so a forgotten
+                    // clock-out cannot bill more than MAX_SESSION_HOURS to payroll.
+                    Timestamp sessionEnd = capSessionEnd(currentClockIn, actionTime);
                     if (breakStart != null) {
-                        currentSessionBreakMillis += actionTime.getTime() - breakStart.getTime();
+                        if (sessionEnd.after(breakStart)) {
+                            currentSessionBreakMillis += sessionEnd.getTime() - breakStart.getTime();
+                        }
                         breakStart = null;
                     }
                     totalBreakMillis += currentSessionBreakMillis;
                     totalWorkingMillis += Math.max(0,
-                            actionTime.getTime() - currentClockIn.getTime() - currentSessionBreakMillis);
-                    lastClockOut = actionTime;
+                            sessionEnd.getTime() - currentClockIn.getTime() - currentSessionBreakMillis);
+                    lastClockOut = sessionEnd;
                     currentClockIn = null;
                     currentSessionBreakMillis = 0;
                 }
@@ -663,6 +798,11 @@ public class HRService {
         boolean onBreak = currentClockIn != null && breakStart != null;
         if (currentClockIn != null) {
             Timestamp effectiveEnd = calculatedAt.before(currentClockIn) ? currentClockIn : calculatedAt;
+            boolean expired = effectiveEnd.getTime() - currentClockIn.getTime() > MAX_SESSION_MILLIS;
+            if (expired) {
+                effectiveEnd = new Timestamp(currentClockIn.getTime() + MAX_SESSION_MILLIS);
+                autoClosedAt = effectiveEnd;
+            }
             long openBreakMillis = currentSessionBreakMillis;
             if (breakStart != null && effectiveEnd.after(breakStart)) {
                 openBreakMillis += effectiveEnd.getTime() - breakStart.getTime();
@@ -670,13 +810,28 @@ public class HRService {
             totalBreakMillis += openBreakMillis;
             totalWorkingMillis += Math.max(0,
                     effectiveEnd.getTime() - currentClockIn.getTime() - openBreakMillis);
+            if (expired) {
+                lastClockOut = effectiveEnd;
+                currentClockIn = null;
+                onBreak = false;
+            }
         }
 
         return new AttendanceAggregate(
                 firstClockIn, lastClockOut, currentClockIn,
                 Math.max(0, totalWorkingMillis), Math.max(0, totalBreakMillis),
-                sessionCount, currentClockIn != null, onBreak
+                sessionCount, currentClockIn != null, onBreak, autoClosedAt
         );
+    }
+
+    /** A session never runs past {@code clockIn + MAX_SESSION_HOURS}. */
+    private static Timestamp capSessionEnd(Timestamp clockIn, Timestamp requestedEnd) {
+        long limit = clockIn.getTime() + MAX_SESSION_MILLIS;
+        return requestedEnd.getTime() > limit ? new Timestamp(limit) : requestedEnd;
+    }
+
+    private static Timestamp latest(Timestamp first, Timestamp second) {
+        return first.after(second) ? first : second;
     }
 
     private int toMinutes(long milliseconds) {
@@ -691,7 +846,9 @@ public class HRService {
             long breakMillis,
             int sessionCount,
             boolean open,
-            boolean onBreak
+            boolean onBreak,
+            // Set when an open session was force-closed at the maximum session length.
+            Timestamp autoClosedAt
     ) { }
 
     private void recalculateDailySummaryLegacy(int companyId, int branchId, int employeeId, LocalDate date) {
@@ -812,7 +969,7 @@ public class HRService {
                 shift == null ? null : shift.getId(), shift == null ? null : shift.getShiftName(),
                 scheduledShiftStart, scheduledShiftEnd, CLOCK_OUT_GRACE_MINUTES, shiftEndingSoon,
                 day == null ? 0 : day.getSessionCount(), workingMinutes,
-                day == null ? 0 : day.getBreakMinutes(), calculatedAt
+                day == null ? 0 : day.getBreakMinutes(), calculatedAt, MAX_SESSION_HOURS
         );
     }
 
@@ -820,7 +977,7 @@ public class HRService {
         return new AttendanceSelfStatus(userId, 0, companyId, branchId, LocalDate.now(), false, reason,
                 null, null, false, false, "INELIGIBLE", null, List.of(), null, null,
                 null, null, CLOCK_OUT_GRACE_MINUTES, false, 0, 0, 0,
-                new Timestamp(System.currentTimeMillis()));
+                new Timestamp(System.currentTimeMillis()), MAX_SESSION_HOURS);
     }
 
     private void calculateLateAndOvertime(AttendanceDay day, Shift shift, Timestamp clockIn, Timestamp clockOut) {

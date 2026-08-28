@@ -2,7 +2,9 @@ package com.example.valueinsoftbackend.Controller;
 
 import com.example.valueinsoftbackend.Model.Request.InventoryCatalog.InventoryCatalogLifecycleRequest;
 import com.example.valueinsoftbackend.Model.Request.InventoryCatalog.InventoryCatalogProductSaveRequest;
+import com.example.valueinsoftbackend.Model.InventoryDraft.InventoryDraftModels;
 import com.example.valueinsoftbackend.Service.inventory.InventoryCatalogService;
+import com.example.valueinsoftbackend.Service.inventory.InventoryDraftService;
 import com.example.valueinsoftbackend.Service.security.AuthorizationService;
 import com.example.valueinsoftbackend.Service.security.TenantScopeGuard;
 import io.swagger.v3.oas.annotations.Operation;
@@ -15,6 +17,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -30,13 +33,16 @@ import java.util.Map;
 public class InventoryCatalogController {
 
     private final InventoryCatalogService service;
+    private final InventoryDraftService draftService;
     private final AuthorizationService authorizationService;
     private final TenantScopeGuard tenantScopeGuard;
 
     public InventoryCatalogController(InventoryCatalogService service,
+                                      InventoryDraftService draftService,
                                       AuthorizationService authorizationService,
                                       TenantScopeGuard tenantScopeGuard) {
         this.service = service;
+        this.draftService = draftService;
         this.authorizationService = authorizationService;
         this.tenantScopeGuard = tenantScopeGuard;
     }
@@ -64,16 +70,19 @@ public class InventoryCatalogController {
 
     @PostMapping("/products")
     @Operation(summary = "Create a complete product catalog aggregate")
-    public Map<String, Object> createProduct(Principal principal,
-                                             @Valid @RequestBody InventoryCatalogProductSaveRequest request) {
+    public InventoryDraftModels.DraftResponse createProduct(
+            Principal principal,
+            @RequestHeader("Idempotency-Key") String idempotencyKey,
+            @Valid @RequestBody InventoryCatalogProductSaveRequest request) {
         TenantScopeGuard.ResolvedTenantScope scope = authorize(
                 principal, request.getCompanyId(), request.getBranchId(), "inventory.item.create");
+        authorizationService.assertAuthenticatedCapability(principal.getName(), scope.companyId(),
+                scope.branchId(), "inventory.draft.create");
+        authorizationService.assertAuthenticatedCapability(principal.getName(), scope.companyId(),
+                scope.branchId(), "inventory.draft.submit");
         request.setCompanyId(scope.companyId());
         request.setBranchId(scope.branchId());
-        Map<String, Object> response = service.create(
-                request, principal.getName(), canViewCost(principal, scope));
-        redactCostIfRequired(principal, scope, response);
-        return response;
+        return draftService.createAndSubmitCatalog(principal.getName(), request, idempotencyKey);
     }
 
     @PutMapping("/products/{productId}")

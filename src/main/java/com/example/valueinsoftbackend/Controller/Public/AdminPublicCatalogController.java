@@ -1,5 +1,6 @@
 package com.example.valueinsoftbackend.Controller.Public;
 
+import com.example.valueinsoftbackend.Config.EndpointOwnership;
 import com.example.valueinsoftbackend.Model.Public.PublicTenantDTO;
 import com.example.valueinsoftbackend.Service.security.AuthorizationService;
 import com.example.valueinsoftbackend.Service.Public.PublicCatalogService;
@@ -22,6 +23,12 @@ public class AdminPublicCatalogController {
     }
 
     @GetMapping("/{companyId}")
+    @EndpointOwnership(
+            consumer = EndpointOwnership.Consumer.COMPANY_UI,
+            owner = "company-public-catalog-settings",
+            capability = "company.settings.read",
+            dataScope = EndpointOwnership.DataScope.COMPANY
+    )
     public ResponseEntity<PublicTenantDTO> getSettings(@PathVariable int companyId, Principal principal) {
         authorizationService.assertAuthenticatedCapability(principal.getName(), companyId, null,
                 "company.settings.read");
@@ -30,6 +37,12 @@ public class AdminPublicCatalogController {
     }
 
     @PostMapping("/{companyId}")
+    @EndpointOwnership(
+            consumer = EndpointOwnership.Consumer.COMPANY_UI,
+            owner = "company-public-catalog-settings",
+            capability = "company.settings.edit",
+            dataScope = EndpointOwnership.DataScope.COMPANY
+    )
     public ResponseEntity<String> updateSettings(@PathVariable int companyId,
             @RequestBody PublicTenantDTO dto,
             Principal principal) {

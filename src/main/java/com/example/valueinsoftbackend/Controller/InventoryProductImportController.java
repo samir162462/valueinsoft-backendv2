@@ -8,11 +8,14 @@ import com.example.valueinsoftbackend.Model.InventoryImport.ProductImportHistory
 import com.example.valueinsoftbackend.Model.InventoryImport.ProductImportMode;
 import com.example.valueinsoftbackend.Model.InventoryImport.ProductImportRowsPageResponse;
 import com.example.valueinsoftbackend.Model.InventoryImport.ProductImportValidateResponse;
+import com.example.valueinsoftbackend.Model.InventoryDraft.InventoryDraftModels;
+import com.example.valueinsoftbackend.Service.inventory.InventoryDraftService;
 import com.example.valueinsoftbackend.Service.security.AuthorizationService;
-import com.example.valueinsoftbackend.Service.product.ProductImportConfirmService;
 import com.example.valueinsoftbackend.Service.product.ProductImportErrorReportService;
 import com.example.valueinsoftbackend.Service.product.ProductImportTemplateService;
 import com.example.valueinsoftbackend.Service.product.ProductImportValidationService;
+import com.example.valueinsoftbackend.Service.operations.HeavyOperationAdmissionController;
+import com.example.valueinsoftbackend.Service.operations.HeavyOperationAdmissionController.Operation;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -22,10 +25,12 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 
 import jakarta.validation.constraints.Positive;
 import java.nio.charset.StandardCharsets;
@@ -33,27 +38,30 @@ import java.security.Principal;
 
 @RestController
 @Validated
-@RequestMapping("/api/inventory/products/import")
+@RequestMapping({"/api/inventory/products/import", "/api/v2/inventory/products/import"})
 public class InventoryProductImportController {
 
     private static final String ERROR_REPORT_FILE_NAME = "products_import_errors.csv";
 
     private final ProductImportTemplateService templateService;
     private final ProductImportValidationService validationService;
-    private final ProductImportConfirmService confirmService;
+    private final InventoryDraftService draftService;
     private final ProductImportErrorReportService errorReportService;
     private final AuthorizationService authorizationService;
+    private final HeavyOperationAdmissionController heavyOperations;
 
     public InventoryProductImportController(ProductImportTemplateService templateService,
                                             ProductImportValidationService validationService,
-                                            ProductImportConfirmService confirmService,
+                                            InventoryDraftService draftService,
                                             ProductImportErrorReportService errorReportService,
-                                            AuthorizationService authorizationService) {
+                                            AuthorizationService authorizationService,
+                                            HeavyOperationAdmissionController heavyOperations) {
         this.templateService = templateService;
         this.validationService = validationService;
-        this.confirmService = confirmService;
+        this.draftService = draftService;
         this.errorReportService = errorReportService;
         this.authorizationService = authorizationService;
+        this.heavyOperations = heavyOperations;
     }
 
     @GetMapping("/template")
@@ -94,15 +102,9 @@ public class InventoryProductImportController {
                                                         @RequestParam("file") MultipartFile file) {
         assertImportModeCapability(principal.getName(), companyId, branchId, mode);
 
-        return validationService.validate(
-                principal.getName(),
-                companyId,
-                branchId,
-                mode,
-                createMissingCategories,
-                createMissingSuppliers,
-                allowSellingBelowPurchase,
-                file);
+        return heavyOperations.execute(companyId, Operation.IMPORT, () -> validationService.validate(
+                principal.getName(), companyId, branchId, mode, createMissingCategories,
+                createMissingSuppliers, allowSellingBelowPurchase, file));
     }
 
     @GetMapping("/{batchId}/rows")
@@ -162,16 +164,23 @@ public class InventoryProductImportController {
     }
 
     @PostMapping("/{batchId}/confirm")
-    public ProductImportConfirmResponse confirmImport(Principal principal,
+    public InventoryDraftModels.DraftResponse confirmImport(Principal principal,
                                                       @RequestParam @Positive Integer companyId,
                                                       @RequestParam @Positive Integer branchId,
                                                       @PathVariable @Positive Long batchId,
+                                                      @RequestHeader("Idempotency-Key") String idempotencyKey,
                                                       @RequestBody(required = false) ProductImportConfirmRequest confirmRequest) {
-        return confirmService.confirm(principal.getName(), companyId, branchId, batchId, confirmRequest);
+        authorizationService.assertAuthenticatedCapability(
+                principal.getName(), companyId, branchId, "inventory.draft.create");
+        authorizationService.assertAuthenticatedCapability(
+                principal.getName(), companyId, branchId, "inventory.draft.submit");
+        return heavyOperations.execute(companyId, Operation.IMPORT, () ->
+                draftService.createAndSubmitImport(principal.getName(), companyId, branchId,
+                        batchId, confirmRequest, idempotencyKey));
     }
 
     @GetMapping("/{batchId}/errors.csv")
-    public ResponseEntity<byte[]> downloadErrorReport(Principal principal,
+    public ResponseEntity<StreamingResponseBody> downloadErrorReport(Principal principal,
                                                       @RequestParam @Positive Integer companyId,
                                                       @RequestParam @Positive Integer branchId,
                                                       @PathVariable @Positive Long batchId) {
@@ -182,8 +191,9 @@ public class InventoryProductImportController {
                 "inventory.item.read"
         );
 
-        byte[] content = errorReportService.buildErrorReportCsv(companyId, branchId, batchId)
-                .getBytes(StandardCharsets.UTF_8);
+        errorReportService.assertBatchAccess(companyId, branchId, batchId);
+        StreamingResponseBody content = heavyOperations.stream(companyId, Operation.CSV,
+                output -> errorReportService.writeErrorReportCsv(companyId, branchId, batchId, output));
         return ResponseEntity.ok()
                 .contentType(MediaType.parseMediaType("text/csv; charset=UTF-8"))
                 .header(HttpHeaders.CONTENT_DISPOSITION,

@@ -1,5 +1,6 @@
 package com.example.valueinsoftbackend.Controller;
 
+import com.example.valueinsoftbackend.Config.EndpointOwnership;
 import com.example.valueinsoftbackend.DatabaseRequests.DbCompany;
 import com.example.valueinsoftbackend.DatabaseRequests.DbUsers;
 import com.example.valueinsoftbackend.Service.UserPerformanceService;
@@ -101,12 +102,24 @@ public class UserController {
     }
 
     @RequestMapping(value = "/checkUserEmail/{Email}", method = RequestMethod.GET)
+    @EndpointOwnership(
+            consumer = EndpointOwnership.Consumer.PUBLIC,
+            owner = "public-account-registration",
+            capability = "anonymous.account.availability",
+            dataScope = EndpointOwnership.DataScope.PUBLIC
+    )
     @ResponseBody
     public boolean checkUserEmail(@PathVariable("Email") String email) {
         return dbUsers.checkExistingEmail(email);
     }
 
     @RequestMapping(value = "/checkUserUserName/{UserName}", method = RequestMethod.GET)
+    @EndpointOwnership(
+            consumer = EndpointOwnership.Consumer.PUBLIC,
+            owner = "public-account-registration",
+            capability = "anonymous.account.availability",
+            dataScope = EndpointOwnership.DataScope.PUBLIC
+    )
     @ResponseBody
     public boolean checkUserName(@PathVariable("UserName") String userName) {
         return dbUsers.checkExistUsername(userName);
@@ -179,6 +192,12 @@ public class UserController {
 
     @Operation(summary = "Register new user", description = "Public registration endpoint to create a new user account.")
     @PostMapping("/saveNewUser")
+    @EndpointOwnership(
+            consumer = EndpointOwnership.Consumer.PUBLIC,
+            owner = "public-account-registration",
+            capability = "anonymous.account.register",
+            dataScope = EndpointOwnership.DataScope.PUBLIC
+    )
     public ResponseEntity<Object> saveNewUser(@Valid @RequestBody SaveUserRequest requestBody) {
         String answer = saveUserInternal(requestBody);
         return ResponseEntity.status(HttpStatus.CREATED).body(answer);

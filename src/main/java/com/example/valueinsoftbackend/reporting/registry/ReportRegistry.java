@@ -166,7 +166,8 @@ public class ReportRegistry {
         jdbcTemplate.query("""
                 SELECT report_key, field_key, field_role, label_key, sql_expression, data_type,
                        aggregation, display_format, is_default_group, is_default_measure,
-                       is_default_column, is_sortable, anomaly_enabled, drill_report_key, sort_order
+                       is_default_column, is_sortable, anomaly_enabled,
+                       drill_report_key, drill_filter_key, sort_order
                   FROM public.report_definition_field
                  ORDER BY report_key, sort_order, field_key
                 """, rs -> {
@@ -185,6 +186,7 @@ public class ReportRegistry {
                             rs.getBoolean("is_sortable"),
                             rs.getBoolean("anomaly_enabled"),
                             rs.getString("drill_report_key"),
+                            rs.getString("drill_filter_key"),
                             rs.getInt("sort_order")));
         });
         return byReport;
@@ -217,7 +219,8 @@ public class ReportRegistry {
         Map<String, Map<SourceMode, ReportSource>> byReport = new HashMap<>();
         jdbcTemplate.query("""
                 SELECT report_key, data_source_mode, from_sql, base_predicate,
-                       date_column, branch_column, branch_allows_null
+                       date_column, branch_column, branch_allows_null,
+                       scope_mode, company_column
                   FROM public.report_definition_source
                 """, rs -> {
             SourceMode mode = SourceMode.of(rs.getString("data_source_mode"));
@@ -228,7 +231,9 @@ public class ReportRegistry {
                             rs.getString("base_predicate"),
                             rs.getString("date_column"),
                             rs.getString("branch_column"),
-                            rs.getBoolean("branch_allows_null")));
+                            rs.getBoolean("branch_allows_null"),
+                            rs.getString("scope_mode"),
+                            rs.getString("company_column")));
         });
         return byReport;
     }

@@ -45,7 +45,12 @@ public class NotificationRateLimiter {
     // producer_rate_limit_per_min column, which is why publishPerType takes an explicit value.
     public static final Limit USER_INBOUND = new Limit("user", 60, Duration.ofMinutes(1), FailureMode.OPEN);
     public static final Limit DEVICE_REGISTRATION = new Limit("devreg", 10, Duration.ofHours(1), FailureMode.OPEN);
-    public static final Limit SSE_TICKET = new Limit("ssetkt", 30, Duration.ofMinutes(5), FailureMode.OPEN);
+    /** One broken browser tab must not consume every device's reconnect budget. */
+    public static final Limit SSE_TICKET_SESSION =
+            new Limit("ssetkt_session", 30, Duration.ofMinutes(5), FailureMode.OPEN);
+    /** A second aggregate ceiling prevents changing session ids from bypassing the limiter. */
+    public static final Limit SSE_TICKET_USER =
+            new Limit("ssetkt_user", 120, Duration.ofMinutes(5), FailureMode.OPEN);
     public static final Limit BROADCAST_CREATE = new Limit("broadcast", 5, Duration.ofHours(1), FailureMode.CLOSED);
     public static final Limit ADMIN_RETRY = new Limit("retry", 1, Duration.ofMinutes(1), FailureMode.CLOSED);
     public static final Limit ADMIN_RESEND = new Limit("resend", 1, Duration.ofMinutes(1), FailureMode.CLOSED);

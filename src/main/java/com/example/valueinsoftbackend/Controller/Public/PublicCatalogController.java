@@ -1,5 +1,6 @@
 package com.example.valueinsoftbackend.Controller.Public;
 
+import com.example.valueinsoftbackend.Config.EndpointOwnership;
 import com.example.valueinsoftbackend.Model.Public.PublicProductDTO;
 import com.example.valueinsoftbackend.Model.Public.PublicTenantDTO;
 import com.example.valueinsoftbackend.Service.Public.PublicCatalogService;
@@ -10,6 +11,12 @@ import java.util.List;
 
 @RestController
 @RequestMapping("/api/public/tenants")
+@EndpointOwnership(
+        consumer = EndpointOwnership.Consumer.PUBLIC,
+        owner = "public-storefront-catalog",
+        capability = "anonymous.catalog.read",
+        dataScope = EndpointOwnership.DataScope.PUBLIC
+)
 public class PublicCatalogController {
 
     private final PublicCatalogService publicCatalogService;

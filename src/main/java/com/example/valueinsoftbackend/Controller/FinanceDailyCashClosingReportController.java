@@ -2,6 +2,9 @@ package com.example.valueinsoftbackend.Controller;
 
 import com.example.valueinsoftbackend.Model.Request.Finance.DailyCashClosingReportRequest;
 import com.example.valueinsoftbackend.Service.finance.FinanceDailyCashClosingReportService;
+import com.example.valueinsoftbackend.Service.operations.HeavyOperationAdmissionController;
+import com.example.valueinsoftbackend.Service.operations.HeavyOperationAdmissionController.Operation;
+import com.example.valueinsoftbackend.Service.security.AuthorizationService;
 import jakarta.validation.constraints.Positive;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ContentDisposition;
@@ -26,9 +29,15 @@ public class FinanceDailyCashClosingReportController {
     private static final String FILE_NAME = "daily-sales-cash-closing-report.pdf";
 
     private final FinanceDailyCashClosingReportService reportService;
+    private final AuthorizationService authorizationService;
+    private final HeavyOperationAdmissionController heavyOperations;
 
-    public FinanceDailyCashClosingReportController(FinanceDailyCashClosingReportService reportService) {
+    public FinanceDailyCashClosingReportController(FinanceDailyCashClosingReportService reportService,
+                                                   AuthorizationService authorizationService,
+                                                   HeavyOperationAdmissionController heavyOperations) {
         this.reportService = reportService;
+        this.authorizationService = authorizationService;
+        this.heavyOperations = heavyOperations;
     }
 
     @GetMapping("/daily-cash-closing/pdf")
@@ -50,7 +59,10 @@ public class FinanceDailyCashClosingReportController {
                 shiftId,
                 paymentMethod,
                 status);
-        StreamingResponseBody body = outputStream -> reportService.writePdf(principal.getName(), request, outputStream);
+        authorizationService.assertAuthenticatedCapability(principal.getName(), companyId, branchId,
+                FinanceDailyCashClosingReportService.CAPABILITY);
+        StreamingResponseBody body = heavyOperations.stream(companyId, Operation.PDF,
+                outputStream -> reportService.writePdf(principal.getName(), request, outputStream));
 
         return ResponseEntity.ok()
                 .contentType(MediaType.APPLICATION_PDF)

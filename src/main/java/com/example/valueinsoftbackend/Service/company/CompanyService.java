@@ -9,6 +9,7 @@ import com.example.valueinsoftbackend.DatabaseRequests.DbUsers;
 import com.example.valueinsoftbackend.ExceptionPack.ApiException;
 import com.example.valueinsoftbackend.Model.Company;
 import com.example.valueinsoftbackend.Model.Request.CreateCompanyRequest;
+import com.example.valueinsoftbackend.Model.Response.BranchCreationResponse;
 import com.example.valueinsoftbackend.Model.User;
 import com.example.valueinsoftbackend.Config.CacheConfig;
 import org.springframework.cache.annotation.CacheEvict;
@@ -118,9 +119,29 @@ public class CompanyService {
         );
 
         String branchName = normalize(request.getBranchName());
-        if (branchName.length() > 2) {
-            int branchId = branchService.createBranch(companyId, branchName, "Egypt");
-            dbUsers.updateUserBranch(owner.getUserName(), branchId);
+        if (branchName.length() <= 2) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "BRANCH_NAME_INVALID", "Branch name must contain at least 3 characters");
+        }
+        BranchCreationResponse firstBranch = branchService.createFirstBranch(
+                companyId,
+                branchName,
+                "Egypt",
+                owner.getUserName()
+        );
+        dbUsers.updateUserBranch(owner.getUserName(), firstBranch.branchId());
+
+        if (!dbCompany.finalizeCompanyProvisioning(companyId)) {
+            throw new ApiException(
+                    HttpStatus.INTERNAL_SERVER_ERROR,
+                    "COMPANY_DEFAULTS_PROVISIONING_FAILED",
+                    "Company defaults provisioning failed"
+            );
+        }
+
+        if (firstBranch.billingRequired()) {
+            businessPackageCatalogService.markTenantAwaitingPayment(companyId, firstBranch.branchId());
+        } else {
+            businessPackageCatalogService.completeTenantOnboardingAfterBilling(companyId, firstBranch.branchId());
         }
 
         Company company = dbCompany.getCompanyById(companyId);

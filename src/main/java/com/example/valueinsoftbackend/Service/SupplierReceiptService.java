@@ -10,6 +10,7 @@ import com.example.valueinsoftbackend.ExceptionPack.ApiException;
 import com.example.valueinsoftbackend.Model.Finance.FinancePostingRequestItem;
 import com.example.valueinsoftbackend.Model.Request.SupplierReceiptCreateRequest;
 import com.example.valueinsoftbackend.Model.Sales.SupplierReceipt;
+import com.example.valueinsoftbackend.Model.Response.SupplierReceiptsPageResponse;
 import com.example.valueinsoftbackend.util.TenantSqlIdentifiers;
 import org.springframework.http.HttpStatus;
 import org.springframework.beans.factory.annotation.Value;
@@ -19,10 +20,14 @@ import org.springframework.transaction.annotation.Transactional;
 import java.sql.Timestamp;
 import java.math.BigDecimal;
 import java.util.List;
+import java.time.Instant;
 
 @Service
 @Slf4j
 public class SupplierReceiptService {
+
+    private static final int DEFAULT_HISTORY_PAGE_SIZE = 50;
+    private static final int MAX_HISTORY_PAGE_SIZE = 200;
 
     private final DBMSupplierReceipt supplierReceiptRepository;
     private final FinanceOperationalPostingService financeOperationalPostingService;
@@ -40,8 +45,38 @@ public class SupplierReceiptService {
     }
 
     public List<SupplierReceipt> getSupplierReceipts(int companyId, int supplierId) {
+        return getSupplierReceiptsPage(
+                companyId, supplierId, null, null, MAX_HISTORY_PAGE_SIZE).items();
+    }
+
+    public SupplierReceiptsPageResponse getSupplierReceiptsPage(int companyId,
+                                                                int supplierId,
+                                                                Instant beforeTime,
+                                                                Integer beforeId,
+                                                                Integer size) {
         TenantSqlIdentifiers.requirePositive(companyId, "companyId");
-        return supplierReceiptRepository.getSupplierReceipts(companyId, supplierId);
+        TenantSqlIdentifiers.requirePositive(supplierId, "supplierId");
+        if ((beforeTime == null) != (beforeId == null)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_SUPPLIER_RECEIPT_CURSOR",
+                    "beforeTime and beforeId must be provided together");
+        }
+        int pageSize = size == null ? DEFAULT_HISTORY_PAGE_SIZE : Math.max(1, Math.min(size, MAX_HISTORY_PAGE_SIZE));
+        Timestamp cursorTime = beforeTime == null ? null : Timestamp.from(beforeTime);
+        List<SupplierReceipt> rows = supplierReceiptRepository.findSupplierReceiptsPage(
+                companyId, supplierId, cursorTime, beforeId, pageSize + 1);
+        boolean hasMore = rows.size() > pageSize;
+        List<SupplierReceipt> items = List.copyOf(hasMore ? rows.subList(0, pageSize) : rows);
+        SupplierReceipt last = items.isEmpty() ? null : items.get(items.size() - 1);
+        DBMSupplierReceipt.SupplierReceiptTotals totals =
+                supplierReceiptRepository.getSupplierReceiptTotals(companyId, supplierId);
+        return new SupplierReceiptsPageResponse(
+                items,
+                hasMore ? last.getReceiptTime().toInstant() : null,
+                hasMore ? last.getSrId() : null,
+                hasMore,
+                pageSize,
+                totals == null ? 0L : totals.count(),
+                totals == null || totals.amount() == null ? BigDecimal.ZERO : totals.amount());
     }
 
     @Transactional

@@ -185,6 +185,61 @@ class FinanceOperationalPostingServiceTest {
     }
 
     @Test
+    void enqueueBillingBalanceCreditCreatesStandardPeriodWhenCalendarIsMissing() {
+        Timestamp creditTime = Timestamp.valueOf(LocalDateTime.of(2026, 8, 13, 10, 45));
+        var postingDate = creditTime.toLocalDateTime().toLocalDate();
+        when(dbFinanceSetup.findPostingFiscalPeriodIdForDate(COMPANY_ID, postingDate)).thenReturn(null);
+        when(dbFinanceSetup.ensureStandardPostingFiscalPeriodForDate(COMPANY_ID, postingDate, "EGP"))
+                .thenReturn(FISCAL_PERIOD_ID);
+
+        service.enqueueBillingBalanceCredit(
+                COMPANY_ID,
+                2001L,
+                9001L,
+                new BigDecimal("600.00"),
+                "EGP",
+                "BANK_TRANSFER_TOP_UP",
+                "CUSTOMER_PREPAYMENT",
+                "bank-transfer-123",
+                creditTime,
+                "admin");
+
+        verify(dbFinanceSetup).ensureStandardPostingFiscalPeriodForDate(COMPANY_ID, postingDate, "EGP");
+        ArgumentCaptor<FinancePostingRequestCreateRequest> requestCaptor =
+                ArgumentCaptor.forClass(FinancePostingRequestCreateRequest.class);
+        verify(financePostingRequestService).createPostingRequestFromSystem(
+                org.mockito.ArgumentMatchers.eq("admin"),
+                requestCaptor.capture());
+        assertEquals(FISCAL_PERIOD_ID, requestCaptor.getValue().getFiscalPeriodId());
+    }
+
+    @Test
+    void enqueueBillingBalanceCreditDoesNotBypassConfiguredLockedPeriod() {
+        Timestamp creditTime = Timestamp.valueOf(LocalDateTime.of(2026, 8, 13, 10, 45));
+        var postingDate = creditTime.toLocalDateTime().toLocalDate();
+        when(dbFinanceSetup.findPostingFiscalPeriodIdForDate(COMPANY_ID, postingDate)).thenReturn(null);
+        when(dbFinanceSetup.ensureStandardPostingFiscalPeriodForDate(COMPANY_ID, postingDate, "EGP"))
+                .thenReturn(null);
+
+        ApiException exception = assertThrows(ApiException.class, () -> service.enqueueBillingBalanceCredit(
+                COMPANY_ID,
+                2001L,
+                9001L,
+                new BigDecimal("600.00"),
+                "EGP",
+                "BANK_TRANSFER_TOP_UP",
+                "CUSTOMER_PREPAYMENT",
+                "bank-transfer-123",
+                creditTime,
+                "admin"));
+
+        assertEquals("FINANCE_POSTING_PERIOD_NOT_FOUND", exception.getCode());
+        verify(financePostingRequestService, never()).createPostingRequestFromSystem(
+                org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
     void enqueuePosSaleReturnBuildsPendingPostingRequestFromBounceBack() {
         Timestamp returnTime = Timestamp.valueOf(LocalDateTime.of(2026, 7, 5, 12, 15));
         when(dbFinanceSetup.findPostingFiscalPeriodIdForDate(COMPANY_ID, returnTime.toLocalDateTime().toLocalDate()))

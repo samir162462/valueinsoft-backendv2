@@ -385,6 +385,17 @@ public class DbHR {
         return results.isEmpty() ? null : results.get(0);
     }
 
+    /**
+     * Every session in the tenant still open although it started before the cutoff.
+     * Feeds the auto clock-out sweep so a forgotten clock-out cannot run forever.
+     */
+    public List<AttendanceDay> getExpiredOpenAttendanceDays(int companyId, Timestamp clockInBefore) {
+        String sql = "SELECT * FROM " + TenantSqlIdentifiers.hrAttendanceDayTable(companyId) +
+                " WHERE clock_in IS NOT NULL AND clock_out IS NULL AND clock_in < ?" +
+                " ORDER BY attendance_date ASC";
+        return jdbcTemplate.query(sql, attendanceDayMapper, clockInBefore);
+    }
+
     public void upsertAttendanceDay(AttendanceDay day) {
         String sql = "INSERT INTO " + TenantSqlIdentifiers.hrAttendanceDayTable(day.getCompanyId()) + 
                 " (company_id, branch_id, employee_id, user_id, attendance_date, clock_in, clock_out, working_minutes, break_minutes, late_minutes, overtime_minutes, session_count, status) " +

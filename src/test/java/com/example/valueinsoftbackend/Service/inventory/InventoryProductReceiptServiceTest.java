@@ -118,6 +118,54 @@ class InventoryProductReceiptServiceTest {
         verify(receiptRepository, never()).increaseBranchStockBalance(anyInt(), anyInt(), anyLong(), anyInt());
     }
 
+    @Test
+    void invalidPerImeiTemplateDoesNotCreateProductOrUnit() {
+        ObjectMapper objectMapper = new ObjectMapper();
+        DbInventoryProductReceiptRepository receiptRepository = mock(DbInventoryProductReceiptRepository.class);
+        DbPosProductCommandRepository productCommandRepository = mock(DbPosProductCommandRepository.class);
+        DbInventoryProductUnitRepository productUnitRepository = mock(DbInventoryProductUnitRepository.class);
+        BranchTaxonomyResolver branchTaxonomyResolver = mock(BranchTaxonomyResolver.class);
+
+        ProductReceiptRequest request = createRequest();
+        request.getProduct().setTrackingType(TrackingType.IMEI);
+        SerializedUnitInput unit = new SerializedUnitInput(null, "490154203237518", null, "NEW");
+        unit.setTemplateKeyOverride("inactive_or_cross_line_template");
+        request.setSerializedUnits(List.of(unit));
+
+        when(receiptRepository.findIdempotencyForUpdate(anyInt(), anyInt(), anyString(), anyString()))
+                .thenReturn(Optional.of(new DbInventoryProductReceiptRepository.IdempotencyRecord(
+                        1L,
+                        hashRequest(objectMapper, request),
+                        "PENDING",
+                        null,
+                        "operation-1"
+                )));
+        when(branchTaxonomyResolver.resolveForProduct(anyInt(), anyInt(), any(ProductReceiptProductRequest.class)))
+                .thenReturn(new BranchTaxonomyResolver.ResolvedClassification(
+                        "mobile", "Mobile devices", "iphone", "iPhone", "iphone_16", "iPhone 16", 2));
+        when(receiptRepository.findActiveTemplate(1095, "MOBILE", "mobile_device"))
+                .thenReturn(Optional.of(new InventoryTemplateDefinition(
+                        1L, "MOBILE", "mobile_device", true, false, false, false, true)));
+        when(receiptRepository.findActiveTemplate(1095, "MOBILE", "inactive_or_cross_line_template"))
+                .thenReturn(Optional.empty());
+
+        InventoryProductReceiptService service = new InventoryProductReceiptService(
+                receiptRepository,
+                productCommandRepository,
+                productUnitRepository,
+                mock(DbInventoryStockMovementRepository.class),
+                mock(FinanceOperationalPostingService.class),
+                mock(CategoryService.class),
+                branchTaxonomyResolver,
+                objectMapper);
+
+        ApiException exception = assertThrows(ApiException.class, () -> service.receiveProduct("tester", request));
+
+        assertEquals("SERIALIZED_UNIT_TEMPLATE_INVALID", exception.getCode());
+        verify(productCommandRepository, never()).addProduct(any(), anyString(), anyInt());
+        verify(productUnitRepository, never()).insertProductUnit(any());
+    }
+
     private ProductReceiptRequest createRequest() {
         ProductReceiptProductRequest product = new ProductReceiptProductRequest();
         product.setProductName("iPhone 16 Pro");

@@ -31,6 +31,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -195,14 +196,17 @@ class HRServiceTest {
                 "01000000000", "Owner", 1, BRANCH_ID, null);
         Employee employee = new Employee(7, COMPANY_ID, BRANCH_ID, "42", "hash", "Sam", "Owner",
                 42, true, null, "system", null, "system");
-        LocalDate attendanceDate = LocalDate.now().minusDays(1);
+        Timestamp clockIn = new Timestamp(
+                System.currentTimeMillis() - (12 * 60L - 5L) * 60_000L
+        );
+        LocalDate attendanceDate = clockIn.toLocalDateTime().toLocalDate();
         AttendanceDay openDay = new AttendanceDay();
         openDay.setCompanyId(COMPANY_ID);
         openDay.setBranchId(BRANCH_ID);
         openDay.setEmployeeId(7);
         openDay.setUserId(42);
         openDay.setAttendanceDate(java.sql.Date.valueOf(attendanceDate));
-        openDay.setClockIn(Timestamp.valueOf(attendanceDate.atTime(12, 0)));
+        openDay.setClockIn(clockIn);
         openDay.setWorkingMinutes(12 * 60 - 5);
         openDay.setStatus("INCOMPLETE");
         Shift shift = new Shift();
@@ -223,7 +227,7 @@ class HRServiceTest {
         AttendanceSelfStatus status = service.getSelfStatus(COMPANY_ID, BRANCH_ID, "sam");
 
         assertEquals(attendanceDate, status.getAttendanceDate());
-        assertEquals(Timestamp.valueOf(LocalDate.now().atStartOfDay()), status.getScheduledShiftEnd());
+        assertEquals(Timestamp.valueOf(attendanceDate.plusDays(1).atStartOfDay()), status.getScheduledShiftEnd());
         assertEquals(5, status.getClockOutGraceMinutes());
         assertTrue(status.isShiftEndingSoon());
     }
@@ -267,6 +271,71 @@ class HRServiceTest {
         assertEquals(180, result.workingMillis() / 60_000);
         assertEquals(Timestamp.valueOf(date.atTime(14, 0)), result.currentClockIn());
         assertTrue(result.open());
+    }
+
+    @Test
+    void autoClosesAnOpenSessionOnceItPassesTheEighteenHourMaximum() {
+        LocalDate date = LocalDate.of(2026, 7, 19);
+        List<AttendanceLog> logs = List.of(attendanceLog("CLOCK_IN", date.atTime(9, 0)));
+
+        // Nobody clocked out; three days later the session must already be closed.
+        HRService.AttendanceAggregate result = HRService.aggregateAttendance(
+                date, logs, Timestamp.valueOf(date.plusDays(3).atTime(9, 0)));
+
+        assertFalse(result.open());
+        assertEquals(HRService.MAX_SESSION_HOURS * 60, result.workingMillis() / 60_000);
+        assertEquals(Timestamp.valueOf(date.plusDays(1).atTime(3, 0)), result.lastClockOut());
+        assertEquals(Timestamp.valueOf(date.plusDays(1).atTime(3, 0)), result.autoClosedAt());
+    }
+
+    @Test
+    void clampsALateClockOutToTheMaximumInsteadOfPayingTheWholeGap() {
+        LocalDate date = LocalDate.of(2026, 7, 19);
+        List<AttendanceLog> logs = List.of(
+                attendanceLog("CLOCK_IN", date.atTime(9, 0)),
+                attendanceLog("CLOCK_OUT", date.plusDays(2).atTime(8, 0))
+        );
+
+        HRService.AttendanceAggregate result = HRService.aggregateAttendance(
+                date, logs, Timestamp.valueOf(date.plusDays(2).atTime(9, 0)));
+
+        assertFalse(result.open());
+        assertEquals(1, result.sessionCount());
+        assertEquals(HRService.MAX_SESSION_HOURS * 60, result.workingMillis() / 60_000);
+        assertEquals(Timestamp.valueOf(date.plusDays(1).atTime(3, 0)), result.lastClockOut());
+        // The clock-out was explicit, so no system entry is synthesised.
+        assertNull(result.autoClosedAt());
+    }
+
+    @Test
+    void keepsSessionOpenAndUncappedBeforeTheMaximumIsReached() {
+        LocalDate date = LocalDate.of(2026, 7, 19);
+        List<AttendanceLog> logs = List.of(attendanceLog("CLOCK_IN", date.atTime(9, 0)));
+
+        HRService.AttendanceAggregate result = HRService.aggregateAttendance(
+                date, logs, Timestamp.valueOf(date.atTime(21, 30)));
+
+        assertTrue(result.open());
+        assertNull(result.autoClosedAt());
+        assertEquals(750, result.workingMillis() / 60_000);
+    }
+
+    @Test
+    void recalculationWindowReachesAClockOutRecordedDaysAfterTheOpenDay() {
+        LocalDate date = LocalDate.now().minusDays(3);
+        Employee employee = new Employee(7, COMPANY_ID, BRANCH_ID, "42", "hash", "Sam", "Owner",
+                42, true, null, "system", null, "system");
+        when(dbHR.getEmployeeById(COMPANY_ID, BRANCH_ID, 7)).thenReturn(employee);
+        when(dbHR.getAttendanceLogsBetween(eq(COMPANY_ID), eq(7), any(), any())).thenReturn(List.of());
+
+        service.recalculateDailySummary(COMPANY_ID, BRANCH_ID, 7, date);
+
+        ArgumentCaptor<Timestamp> endCaptor = ArgumentCaptor.forClass(Timestamp.class);
+        verify(dbHR).getAttendanceLogsBetween(eq(COMPANY_ID), eq(7), any(), endCaptor.capture());
+        // A fixed date+2d window used to drop the clock-out entirely, so the session
+        // could never be closed and the button appeared dead.
+        assertTrue(endCaptor.getValue().getTime() >= System.currentTimeMillis(),
+                "log window must extend to the present so late clock-outs are aggregated");
     }
 
     @Test

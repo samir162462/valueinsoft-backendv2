@@ -126,10 +126,11 @@ public final class ProductionConfigurationValidator implements SmartInitializing
     private void validateHealthAndShutdown(List<String> errors) {
         requireBoolean(errors, "management.endpoint.health.probes.enabled", true);
         requireBoolean(errors, "management.endpoint.health.probes.add-additional-paths", true);
-        requireBoolean(errors, "management.health.db.enabled", true);
+        requireBoolean(errors, "management.health.db.enabled", false);
+        requireBoolean(errors, "vls.database.quiet-hours.enabled", true);
         requireContains(errors, "management.endpoint.health.group.liveness.include", "livenessState");
         requireContains(errors, "management.endpoint.health.group.readiness.include", "readinessState");
-        requireContains(errors, "management.endpoint.health.group.readiness.include", "db");
+        requireExcludes(errors, "management.endpoint.health.group.readiness.include", "db");
         if (!"graceful".equalsIgnoreCase(value("server.shutdown"))) {
             errors.add("server.shutdown must be graceful in production");
         }
@@ -240,6 +241,15 @@ public final class ProductionConfigurationValidator implements SmartInitializing
                 .anyMatch(requiredValue::equals);
         if (!present) {
             errors.add(key + " must include " + requiredValue);
+        }
+    }
+
+    private void requireExcludes(List<String> errors, String key, String excludedValue) {
+        boolean present = Arrays.stream(value(key).split(","))
+                .map(String::trim)
+                .anyMatch(excludedValue::equals);
+        if (present) {
+            errors.add(key + " must not include " + excludedValue);
         }
     }
 

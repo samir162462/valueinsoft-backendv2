@@ -215,8 +215,9 @@ public class InventoryOperationPostingService {
         Map<Long, DbInventoryOperationRepository.ProductLock> products =
                 lockAndValidateProducts(companyId, productIds);
 
+        LocalDate reversalDate = LocalDate.now();
         String reversalNumber = repository.nextDocumentNumber(
-                companyId, branchId, original.documentType(), LocalDate.now());
+                companyId, branchId, original.documentType(), reversalDate);
         long reversalDocumentId = repository.insertLinkedDocument(
                 companyId,
                 branchId,
@@ -224,6 +225,7 @@ public class InventoryOperationPostingService {
                 original,
                 original.sourceBranchId(),
                 original.destinationBranchId(),
+                reversalDate,
                 null,
                 original.documentId(),
                 reversalNotes(original, request.reason()),
@@ -661,8 +663,9 @@ public class InventoryOperationPostingService {
             List<CompletionLineState> completionLines,
             Map<Long, DbInventoryOperationRepository.ProductLock> products,
             String actor) {
+        LocalDate backorderDate = LocalDate.now();
         String number = repository.nextDocumentNumber(
-                header.companyId(), header.branchId(), header.documentType(), LocalDate.now());
+                header.companyId(), header.branchId(), header.documentType(), backorderDate);
         long backorderId = repository.insertLinkedDocument(
                 header.companyId(),
                 header.branchId(),
@@ -670,6 +673,7 @@ public class InventoryOperationPostingService {
                 header,
                 header.sourceBranchId(),
                 header.destinationBranchId(),
+                backorderDate,
                 header.documentId(),
                 null,
                 "Backorder for " + header.documentNumber(),

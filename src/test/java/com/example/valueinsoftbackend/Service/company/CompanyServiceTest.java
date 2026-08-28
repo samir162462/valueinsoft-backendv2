@@ -5,6 +5,7 @@ import com.example.valueinsoftbackend.DatabaseRequests.DbUsers;
 import com.example.valueinsoftbackend.ExceptionPack.ApiException;
 import com.example.valueinsoftbackend.Model.Company;
 import com.example.valueinsoftbackend.Model.Request.CreateCompanyRequest;
+import com.example.valueinsoftbackend.Model.Response.BranchCreationResponse;
 import com.example.valueinsoftbackend.Model.User;
 import com.example.valueinsoftbackend.Service.BusinessPackageCatalogService;
 import com.example.valueinsoftbackend.Service.branch.BranchService;
@@ -91,8 +92,11 @@ class CompanyServiceTest {
         when(dbCompany.createCompany(eq("ValueINSoft"), eq("pro"), eq(2500), eq(501), eq("logo.png"), eq("EGP")))
                 .thenReturn(1074);
         when(dbCompany.createCompanySchema(eq(1074))).thenReturn(true);
+        when(dbCompany.finalizeCompanyProvisioning(eq(1074))).thenReturn(true);
         when(businessPackageCatalogService.resolveBusinessPackageId(eq(" retail ")))
                 .thenReturn("retail");
+        when(branchService.createFirstBranch(1074, "Main", "Egypt", "owner"))
+                .thenReturn(new BranchCreationResponse(2001, true, true, "pending_payment", "First branch provisioned"));
         when(dbCompany.getCompanyById(eq(1074))).thenReturn(created);
 
         Company result = companyService.createCompany(request);
@@ -100,7 +104,9 @@ class CompanyServiceTest {
         assertEquals(1074, result.getCompanyId());
         verify(dbUsers).updateRole("public", 501, "Owner");
         verify(businessPackageCatalogService).bootstrapTenantForNewCompany(1074, "pro", "retail", "pro", 501);
-        verify(branchService).createBranch(1074, "Main", "Egypt");
+        verify(branchService).createFirstBranch(1074, "Main", "Egypt", "owner");
+        verify(businessPackageCatalogService).markTenantAwaitingPayment(1074, 2001);
+        verify(dbCompany).finalizeCompanyProvisioning(1074);
     }
 
     @Test
@@ -108,20 +114,44 @@ class CompanyServiceTest {
         CreateCompanyRequest request = createRequest();
         request.setBusinessPackageId(" ");
         request.setBranchMajor("mobile");
-        request.setBranchName("No");
+        request.setBranchName("Main");
         User owner = user(501, "owner");
         when(dbUsers.getUserByUserNameOrEmail(eq("owner"))).thenReturn(owner);
         when(dbCompany.ownerHasCompany(eq(501))).thenReturn(false);
         when(dbCompany.createCompany(eq("ValueINSoft"), eq("pro"), eq(2500), eq(501), eq("logo.png"), eq("EGP")))
                 .thenReturn(1074);
         when(dbCompany.createCompanySchema(eq(1074))).thenReturn(true);
+        when(dbCompany.finalizeCompanyProvisioning(eq(1074))).thenReturn(true);
         when(businessPackageCatalogService.mapLegacyBranchMajorToBusinessPackage(eq("mobile"))).thenReturn("mobile-retail");
+        when(branchService.createFirstBranch(1074, "Main", "Egypt", "owner"))
+                .thenReturn(new BranchCreationResponse(2001, true, true, "pending_payment", "First branch provisioned"));
         when(dbCompany.getCompanyById(eq(1074))).thenReturn(company(1074, "ValueINSoft"));
 
         companyService.createCompany(request);
 
         verify(businessPackageCatalogService).bootstrapTenantForNewCompany(1074, "pro", "mobile-retail", "pro", 501);
-        verify(branchService, never()).createBranch(Mockito.anyInt(), Mockito.anyString(), Mockito.anyString());
+        verify(branchService).createFirstBranch(1074, "Main", "Egypt", "owner");
+        verify(dbCompany).finalizeCompanyProvisioning(1074);
+    }
+
+    @Test
+    void createCompanyRejectsIncompleteProvisioningBeforeLoadingCompany() {
+        CreateCompanyRequest request = createRequest();
+        User owner = user(501, "owner");
+        when(dbUsers.getUserByUserNameOrEmail(eq("owner"))).thenReturn(owner);
+        when(dbCompany.ownerHasCompany(eq(501))).thenReturn(false);
+        when(dbCompany.createCompany(eq("ValueINSoft"), eq("pro"), eq(2500), eq(501), eq("logo.png"), eq("EGP")))
+                .thenReturn(1074);
+        when(dbCompany.createCompanySchema(eq(1074))).thenReturn(true);
+        when(businessPackageCatalogService.resolveBusinessPackageId(eq(" retail "))).thenReturn("retail");
+        when(branchService.createFirstBranch(1074, "Main", "Egypt", "owner"))
+                .thenReturn(new BranchCreationResponse(2001, true, true, "pending_payment", "First branch provisioned"));
+        when(dbCompany.finalizeCompanyProvisioning(eq(1074))).thenReturn(false);
+
+        ApiException exception = assertThrows(ApiException.class, () -> companyService.createCompany(request));
+
+        assertEquals("COMPANY_DEFAULTS_PROVISIONING_FAILED", exception.getCode());
+        verify(dbCompany, never()).getCompanyById(1074);
     }
 
     @Test

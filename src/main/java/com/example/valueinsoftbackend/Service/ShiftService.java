@@ -7,8 +7,11 @@ import lombok.extern.slf4j.Slf4j;
 
 import com.example.valueinsoftbackend.DatabaseRequests.DbPOS.DbPosOrder;
 import com.example.valueinsoftbackend.DatabaseRequests.DbPOS.DbPosShiftPeriod;
+import com.example.valueinsoftbackend.DatabaseRequests.DbPOS.ShiftOrderAggregate;
 import com.example.valueinsoftbackend.ExceptionPack.ApiException;
 import com.example.valueinsoftbackend.Model.Order;
+import com.example.valueinsoftbackend.Model.Response.ShiftBranchSummaryResponse;
+import com.example.valueinsoftbackend.Model.Response.ShiftPageResponse;
 import com.example.valueinsoftbackend.Model.Shift.Shift;
 import com.example.valueinsoftbackend.Model.Shift.ShiftPeriod;
 import com.example.valueinsoftbackend.notification.producer.NotificationPilotIntegrationService;
@@ -33,6 +36,8 @@ import java.util.Set;
 @Slf4j
 public class ShiftService {
 
+    private static final int DEFAULT_SHIFT_PAGE_SIZE = 50;
+    private static final int MAX_SHIFT_PAGE_SIZE = 200;
     private static final Set<String> ALLOWED_MOVEMENT_TYPES =
             Set.of("PAID_IN", "PAID_OUT", "SAFE_DROP", "CASH_ADJUSTMENT");
 
@@ -110,7 +115,7 @@ public class ShiftService {
         TenantSqlIdentifiers.requirePositive(companyId, "companyId");
         Shift shift = dbPosShiftPeriod.getActiveShift(companyId, branchId);
         if (shift != null) {
-            enrichShiftDetailed(companyId, shift);
+            enrichShiftSummary(companyId, shift);
         }
         return shift;
     }
@@ -119,7 +124,7 @@ public class ShiftService {
         TenantSqlIdentifiers.requirePositive(companyId, "companyId");
         Shift shift = dbPosShiftPeriod.getShiftById(companyId, shiftId);
         if (shift != null) {
-            enrichShiftDetailed(companyId, shift);
+            enrichShiftSummary(companyId, shift);
         }
         return shift;
     }
@@ -127,6 +132,42 @@ public class ShiftService {
     public ArrayList<Shift> getBranchShifts(int companyId, int branchId) {
         TenantSqlIdentifiers.requirePositive(companyId, "companyId");
         return dbPosShiftPeriod.getBranchShifts(companyId, branchId);
+    }
+
+    public ShiftPageResponse getBranchShiftsPage(int companyId,
+                                                 int branchId,
+                                                 Integer beforeShiftId,
+                                                 Integer requestedSize) {
+        return getBranchShiftsPage(companyId, branchId, beforeShiftId, requestedSize, null);
+    }
+
+    public ShiftPageResponse getBranchShiftsPage(int companyId,
+                                                 int branchId,
+                                                 Integer beforeShiftId,
+                                                 Integer requestedSize,
+                                                 Integer shiftId) {
+        TenantSqlIdentifiers.requirePositive(companyId, "companyId");
+        TenantSqlIdentifiers.requirePositive(branchId, "branchId");
+        int pageSize = requestedSize == null
+                ? DEFAULT_SHIFT_PAGE_SIZE
+                : Math.max(1, Math.min(requestedSize, MAX_SHIFT_PAGE_SIZE));
+        if (shiftId != null) {
+            TenantSqlIdentifiers.requirePositive(shiftId, "shiftId");
+            List<Shift> item = dbPosShiftPeriod.findBranchShiftById(
+                    companyId, branchId, shiftId);
+            return new ShiftPageResponse(List.copyOf(item), null, false, 1, null);
+        }
+        List<Shift> rows = dbPosShiftPeriod.findBranchShiftsPage(
+                companyId, branchId, beforeShiftId, pageSize + 1);
+        boolean hasMore = rows.size() > pageSize;
+        List<Shift> items = List.copyOf(rows.subList(0, Math.min(pageSize, rows.size())));
+        Integer nextBeforeShiftId = hasMore && !items.isEmpty()
+                ? items.getLast().getShiftId()
+                : null;
+        ShiftBranchSummaryResponse summary = beforeShiftId == null
+                ? dbPosShiftPeriod.summarizeBranchShifts(companyId, branchId)
+                : null;
+        return new ShiftPageResponse(items, nextBeforeShiftId, hasMore, pageSize, summary);
     }
 
     public List<Map<String, Object>> getShiftEvents(int companyId, int shiftId) {
@@ -235,18 +276,13 @@ public class ShiftService {
         BigDecimal countedCash = BigDecimal.valueOf(request.countedCash());
         BigDecimal variance = countedCash.subtract(expectedCash);
 
-        ArrayList<Order> orders = dbPosOrder.getOrdersByShiftId(companyId, shift.getBranchId(), shiftId);
-
-        int orderCount = orders.size();
-        BigDecimal grossSales = BigDecimal.ZERO;
-        BigDecimal discountTotal = BigDecimal.ZERO;
-        BigDecimal refundTotal = BigDecimal.ZERO;
-        for (Order o : orders) {
-            grossSales = grossSales.add(BigDecimal.valueOf(o.getOrderTotal() + o.getOrderDiscount()));
-            discountTotal = discountTotal.add(BigDecimal.valueOf(o.getOrderDiscount()));
-            refundTotal = refundTotal.add(BigDecimal.valueOf(o.getTotalBouncedBack()));
-        }
-        BigDecimal netSales = grossSales.subtract(discountTotal).subtract(refundTotal);
+        ShiftOrderAggregate orderSummary = dbPosOrder.summarizeShiftOrders(
+                companyId, shift.getBranchId(), shiftId);
+        int orderCount = orderSummary.orderCount();
+        BigDecimal grossSales = orderSummary.grossSales();
+        BigDecimal netSales = orderSummary.netSales();
+        BigDecimal discountTotal = orderSummary.discountTotal();
+        BigDecimal refundTotal = orderSummary.refundTotal();
 
         Timestamp now = new Timestamp(System.currentTimeMillis());
         String closeStatus = "CLOSED";
@@ -294,7 +330,7 @@ public class ShiftService {
 
         log.info("Closed shift {} with variance {}", shiftId, variance);
         Shift closedShift = dbPosShiftPeriod.getShiftById(companyId, shiftId);
-        enrichShiftDetailed(companyId, closedShift);
+        enrichShiftSummary(companyId, closedShift);
         return closedShift;
     }
 
@@ -405,9 +441,19 @@ public class ShiftService {
 
     // ── helpers ─────────────────────────────────────────
 
-    private void enrichShiftDetailed(int companyId, Shift shift) {
+    private void enrichShiftSummary(int companyId, Shift shift) {
         if (shift == null) return;
-        shift.setOrders(dbPosOrder.getOrdersByShiftId(companyId, shift.getBranchId(), shift.getShiftId()));
+        if ("OPEN".equals(shift.getStatus()) || "CLOSING".equals(shift.getStatus())) {
+            ShiftOrderAggregate aggregate = dbPosOrder.summarizeShiftOrders(
+                    companyId, shift.getBranchId(), shift.getShiftId());
+            if (aggregate != null) {
+                shift.setOrderCount(aggregate.orderCount());
+                shift.setGrossSales(aggregate.grossSales());
+                shift.setNetSales(aggregate.netSales());
+                shift.setDiscountTotal(aggregate.discountTotal());
+                shift.setRefundTotal(aggregate.refundTotal());
+            }
+        }
         shift.setCashMovements(dbPosShiftPeriod.getCashMovements(companyId, shift.getShiftId()));
         shift.setExpectedCash(dbPosShiftPeriod.computeExpectedCash(companyId, shift.getShiftId()));
     }
@@ -441,7 +487,8 @@ public class ShiftService {
         if (sp != null) {
             // Enrich with details if requested
             if (data.getDetails()) {
-                sp.setOrderShiftList(dbPosOrder.getOrdersByShiftId(companyId, data.branchId(), sp.getShiftID()));
+                sp.setOrderShiftList(dbPosOrder.getOrdersByShiftIdLimited(
+                        companyId, data.branchId(), sp.getShiftID(), 200));
                 sp.setCashMovements(dbPosShiftPeriod.getCashMovements(companyId, sp.getShiftID()));
                 sp.setExpectedCash(dbPosShiftPeriod.computeExpectedCash(companyId, sp.getShiftID()));
             }
@@ -451,7 +498,8 @@ public class ShiftService {
 
     @Deprecated
     public ArrayList<Order> shiftOrdersById(int companyId, ShiftOrdersRequest data) {
-        return dbPosOrder.getOrdersByShiftId(companyId, data.branchId(), data.spId());
+        return dbPosOrder.getOrdersByShiftIdLimited(
+                companyId, data.branchId(), data.spId(), 200);
     }
 
     @Deprecated

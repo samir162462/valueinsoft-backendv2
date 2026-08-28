@@ -110,8 +110,8 @@ public class NotificationProperties {
     public static class Sse {
         private int ticketTtlSeconds = 30;
         private int pingIntervalSeconds = 25;
-        private int maxConnectionsPerUser = 3;
-        private int maxConnectionsPerInstance = 5_000;
+        private int maxConnectionsPerUser = 2;
+        private int maxConnectionsPerInstance = 200;
         /** Maximum changes replayed from Last-Event-ID before a reset event is sent instead. */
         private int replayLimit = 200;
         private long connectionTimeoutMs = 3_600_000L;

@@ -50,6 +50,9 @@ public class InventoryAuditService {
 
     private static final String ITEM_READ_CAPABILITY = "inventory.item.read";
     private static final String COST_READ_CAPABILITY = "inventory.pricing.cost.read";
+    private static final int[] EXPORT_COLUMN_WIDTHS = {
+            12, 15, 14, 24, 30, 20, 20, 13, 13, 13, 13, 14, 16, 20
+    };
 
     private final DbInventoryAuditReadModels dbInventoryAuditReadModels;
     private final AuthorizationService authorizationService;
@@ -65,7 +68,7 @@ public class InventoryAuditService {
                                  AiModelClient aiModelClient,
                                  AiProperties aiProperties,
                                  ObjectMapper objectMapper,
-                                 @Value("${inventory.audit.pdf.max-rows:5000}") int pdfMaxRows,
+                                 @Value("${inventory.audit.pdf.max-rows:1000}") int pdfMaxRows,
                                  @Value("${inventory.audit.ai.max-rows:500}") int aiMaxRows,
                                  com.example.valueinsoftbackend.ai.audit.AiUsageLogService usageLogService) {
         this.dbInventoryAuditReadModels = dbInventoryAuditReadModels;
@@ -127,10 +130,7 @@ public class InventoryAuditService {
             AtomicInteger dataRowIndex = new AtomicInteger(rowIndex);
             dbInventoryAuditReadModels.streamRows(request, row -> writeAuditDataRow(sheet, dataRowIndex.getAndIncrement(), row, numericStyle));
 
-            for (int columnIndex = 0; columnIndex < 14; columnIndex++) {
-                sheet.trackColumnForAutoSizing(columnIndex);
-                sheet.autoSizeColumn(columnIndex);
-            }
+            applyFixedColumnWidths(sheet, EXPORT_COLUMN_WIDTHS);
 
             workbook.write(outputStream);
             workbook.dispose();
@@ -715,6 +715,12 @@ public class InventoryAuditService {
         }
 
         return rowIndex + 1;
+    }
+
+    private void applyFixedColumnWidths(SXSSFSheet sheet, int[] widths) {
+        for (int columnIndex = 0; columnIndex < widths.length; columnIndex++) {
+            sheet.setColumnWidth(columnIndex, Math.min(255, widths[columnIndex]) * 256);
+        }
     }
 
     private void writeAuditDataRow(SXSSFSheet sheet, int rowIndex, InventoryAuditRow row, CellStyle numericStyle) {

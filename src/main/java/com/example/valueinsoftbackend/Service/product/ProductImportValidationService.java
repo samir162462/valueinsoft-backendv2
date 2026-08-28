@@ -19,10 +19,13 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.security.DigestInputStream;
 import java.math.BigDecimal;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -36,8 +39,11 @@ import java.util.Set;
 public class ProductImportValidationService {
 
     private static final Logger log = LoggerFactory.getLogger(ProductImportValidationService.class);
+    private static final int VALIDATION_CHUNK_SIZE = 500;
 
     private static final Set<String> TRACKING_TYPE_UNIT_CODES = Set.of("IMEI", "SERIAL");
+    private static final List<String> GROUP_CONSISTENCY_FIELDS =
+            List.of("purchase_price", "selling_price", "wholesale_price", "supplier_name", "unit_cost");
 
     // Computed (derived) keys persisted into normalized_data for the confirm step.
     public static final String COMPUTED_TRACKING_TYPE = "_tracking_type";
@@ -79,13 +85,20 @@ public class ProductImportValidationService {
                     "Creating missing categories or suppliers is not implemented yet");
         }
 
-        List<ParsedProductImportRow> rows = parserService.parse(file);
+        ValidationIndex validationIndex = new ValidationIndex();
+        int totalRows = parserService.parseInChunks(file, VALIDATION_CHUNK_SIZE, chunk -> {
+            for (ParsedProductImportRow row : chunk) {
+                deriveSerializedContext(row);
+                validationIndex.observe(row);
+            }
+        });
+        String validatedFileHash = fileHash(file);
         Long batchId = importRepository.createBatch(
                 companyId,
                 branchId,
                 mode,
                 file.getOriginalFilename(),
-                fileHash(file),
+                validatedFileHash,
                 principalName,
                 settings(mode, createMissingCategories, createMissingSuppliers, allowSellingBelowPurchase));
         auditService.logEvent(
@@ -101,19 +114,30 @@ public class ProductImportValidationService {
                         "fileSize", file.getSize()));
         fileStorageService.storeOriginalCsv(companyId, branchId, batchId, file);
 
-        validateRows(companyId, branchId, mode, allowSellingBelowPurchase, rows);
-        importRepository.insertRows(companyId, branchId, batchId, rows);
+        ValidationLookups lookups = new ValidationLookups(
+                importRepository.existingCategories(companyId, branchId),
+                importRepository.existingUnits(companyId),
+                importRepository.existingSuppliers(companyId, branchId),
+                importRepository.existingProductsByBarcode(companyId, validationIndex.barcodes()),
+                importRepository.activeSerializedIdentifiers(companyId, validationIndex.serializedIdentifiers()));
+        ValidationCounts counts = new ValidationCounts();
+        int persistedRows = parserService.parseInChunks(file, VALIDATION_CHUNK_SIZE, chunk -> {
+            validateChunk(branchId, mode, allowSellingBelowPurchase,
+                    chunk, validationIndex, lookups, counts);
+            importRepository.insertRows(companyId, branchId, batchId, chunk);
+        });
+        if (persistedRows != totalRows || counts.totalRows != totalRows
+                || !validatedFileHash.equals(fileHash(file))) {
+            throw new ApiException(HttpStatus.CONFLICT, "IMPORT_FILE_CHANGED_DURING_VALIDATION",
+                    "CSV contents changed while validation was running; upload the file again");
+        }
 
-        int validRows = count(rows, ProductImportRowStatus.VALID);
-        int warningRows = count(rows, ProductImportRowStatus.WARNING);
-        int invalidRows = count(rows, ProductImportRowStatus.INVALID);
-        int duplicateRows = count(rows, ProductImportRowStatus.DUPLICATE);
-        importRepository.finalizeBatch(companyId, batchId, rows.size(), validRows, warningRows, invalidRows, duplicateRows);
-        fileStorageService.storeErrorReportCsv(
-                companyId,
-                branchId,
-                batchId,
-                errorReportService.buildErrorReportCsv(companyId, branchId, batchId));
+        int validRows = counts.validRows;
+        int warningRows = counts.warningRows;
+        int invalidRows = counts.invalidRows;
+        int duplicateRows = counts.duplicateRows;
+        importRepository.finalizeBatch(companyId, batchId, totalRows, validRows, warningRows, invalidRows, duplicateRows);
+        generateAndStoreErrorReport(companyId, branchId, batchId);
 
         List<String> warnings = new ArrayList<>();
         if (warningRows > 0) {
@@ -131,7 +155,7 @@ public class ProductImportValidationService {
                 principalName,
                 Map.of(
                         "mode", mode.name(),
-                        "totalRows", rows.size(),
+                        "totalRows", totalRows,
                         "validRows", validRows,
                         "warningRows", warningRows,
                         "invalidRows", invalidRows,
@@ -141,7 +165,7 @@ public class ProductImportValidationService {
                 companyId,
                 branchId,
                 batchId,
-                rows.size(),
+                totalRows,
                 validRows,
                 warningRows,
                 invalidRows,
@@ -152,7 +176,7 @@ public class ProductImportValidationService {
                 batchId,
                 invalidRows > 0 || duplicateRows > 0 ? "VALIDATED_WITH_ERRORS" : "VALIDATED",
                 mode.name(),
-                rows.size(),
+                totalRows,
                 validRows,
                 warningRows,
                 invalidRows,
@@ -181,25 +205,37 @@ public class ProductImportValidationService {
         return fileStorageService.downloadUrl(companyId, branchId, batchId, fileType);
     }
 
-    private void validateRows(int companyId, int branchId, ProductImportMode mode, boolean allowSellingBelowPurchase, List<ParsedProductImportRow> rows) {
-        Set<String> categories = importRepository.existingCategories(companyId, branchId);
-        Set<String> units = importRepository.existingUnits(companyId);
-        Set<String> suppliers = importRepository.existingSuppliers(companyId, branchId);
-
-        Set<String> barcodes = nonBlankValues(rows, "barcode");
-        Map<String, Long> existingByBarcode = importRepository.existingProductsByBarcode(companyId, barcodes);
-
-        // Serialized (IMEI / SERIAL) context must be derived before duplicate checks:
-        // rows of the same product group legitimately repeat sku/barcode.
+    private void validateChunk(int branchId,
+                               ProductImportMode mode,
+                               boolean allowSellingBelowPurchase,
+                               List<ParsedProductImportRow> rows,
+                               ValidationIndex index,
+                               ValidationLookups lookups,
+                               ValidationCounts counts) {
         for (ParsedProductImportRow row : rows) {
             deriveSerializedContext(row);
-        }
-        markFileDuplicates(rows, "sku", "DUPLICATE_SKU_IN_FILE", "SKU is duplicated inside the CSV file");
-        markFileDuplicates(rows, "barcode", "DUPLICATE_BARCODE_IN_FILE", "Barcode is duplicated inside the CSV file");
-        markSerializedIdentifierDuplicates(rows);
-        markExistingActiveIdentifiers(companyId, rows);
-
-        for (ParsedProductImportRow row : rows) {
+            if (index.duplicateSku(row)) {
+                row.markDuplicate("sku", "DUPLICATE_SKU_IN_FILE",
+                        "SKU is duplicated inside the CSV file", row.value("sku"));
+            }
+            if (index.duplicateBarcode(row)) {
+                row.markDuplicate("barcode", "DUPLICATE_BARCODE_IN_FILE",
+                        "Barcode is duplicated inside the CSV file", row.value("barcode"));
+            }
+            if (index.duplicateSerializedIdentifier(row)) {
+                boolean imeiTracking = "IMEI".equals(row.computed(COMPUTED_TRACKING_TYPE));
+                row.markDuplicate(imeiTracking ? "imei" : "serial_number",
+                        "SERIALIZED_IDENTIFIER_DUPLICATE_IN_FILE",
+                        "IMEI or serial number is duplicated inside the CSV file",
+                        row.computed(COMPUTED_UNIT_IDENTIFIER));
+            }
+            if (index.activeSerializedIdentifier(row, lookups.activeIdentifiers())) {
+                boolean imeiTracking = "IMEI".equals(row.computed(COMPUTED_TRACKING_TYPE));
+                row.addError(imeiTracking ? "imei" : "serial_number",
+                        "SERIALIZED_IDENTIFIER_EXISTS",
+                        "This IMEI or serial already exists as an active inventory unit",
+                        row.computed(COMPUTED_UNIT_IDENTIFIER));
+            }
             validateText(row, "product_name", true, 30);
             validateText(row, "barcode", true, 35);
             validateText(row, "category", true, 30);
@@ -209,9 +245,9 @@ public class ProductImportValidationService {
             validateText(row, "template_key", false, 80);
             validateText(row, "pricing_policy_code", false, 40);
             validateBranch(row, branchId);
-            validateLookup(row, "category", categories, "CATEGORY_NOT_FOUND", "Category does not exist");
-            validateUnitCode(row, units);
-            validateSupplier(row, suppliers);
+            validateLookup(row, "category", lookups.categories(), "CATEGORY_NOT_FOUND", "Category does not exist");
+            validateUnitCode(row, lookups.units());
+            validateSupplier(row, lookups.suppliers());
             validatePrices(row, allowSellingBelowPurchase);
             validateIntegerQuantity(row, "opening_stock_quantity", true);
             validateIntegerQuantity(row, "minimum_stock_quantity", false);
@@ -224,14 +260,14 @@ public class ProductImportValidationService {
             validateDate(row);
             validateSerializedRow(row);
 
-            Long existingProductId = existingByBarcode.get(normalize(row.value("barcode")));
+            Long existingProductId = lookups.existingByBarcode().get(normalize(row.value("barcode")));
             if (existingProductId != null) {
                 row.setExistingProductId(existingProductId);
             }
             assignAction(row, mode, existingProductId);
+            index.warnGroupConflict(row);
+            counts.accept(row);
         }
-
-        warnGroupConflicts(rows);
     }
 
     /**
@@ -318,97 +354,6 @@ public class ProductImportValidationService {
         if (!quantity.isBlank() && !"1".equals(quantity.trim())) {
             row.addWarning("opening_stock_quantity", "SERIALIZED_ROW_QUANTITY_IGNORED",
                     "Each serialized row receives exactly one unit; opening_stock_quantity is ignored", quantity);
-        }
-    }
-
-    /**
-     * Any IMEI / serial number may appear only once inside the file.
-     */
-    private void markSerializedIdentifierDuplicates(List<ParsedProductImportRow> rows) {
-        Map<String, Integer> counts = new HashMap<>();
-        for (ParsedProductImportRow row : rows) {
-            if (!isSerializedRow(row)) {
-                continue;
-            }
-            String identifier = row.computed(COMPUTED_UNIT_IDENTIFIER).toLowerCase(Locale.ROOT);
-            if (!identifier.isBlank()) {
-                counts.merge(identifier, 1, Integer::sum);
-            }
-        }
-        for (ParsedProductImportRow row : rows) {
-            if (!isSerializedRow(row)) {
-                continue;
-            }
-            String identifier = row.computed(COMPUTED_UNIT_IDENTIFIER).toLowerCase(Locale.ROOT);
-            if (!identifier.isBlank() && counts.getOrDefault(identifier, 0) > 1) {
-                boolean imeiTracking = "IMEI".equals(row.computed(COMPUTED_TRACKING_TYPE));
-                row.markDuplicate(imeiTracking ? "imei" : "serial_number",
-                        "SERIALIZED_IDENTIFIER_DUPLICATE_IN_FILE",
-                        "IMEI or serial number is duplicated inside the CSV file",
-                        row.computed(COMPUTED_UNIT_IDENTIFIER));
-            }
-        }
-    }
-
-    /**
-     * Identifiers that already exist as active inventory units are rejected up
-     * front (same rule the single Add Product receipt enforces).
-     */
-    private void markExistingActiveIdentifiers(int companyId, List<ParsedProductImportRow> rows) {
-        Set<String> identifiers = new HashSet<>();
-        for (ParsedProductImportRow row : rows) {
-            if (isSerializedRow(row) && !row.computed(COMPUTED_UNIT_IDENTIFIER).isBlank()) {
-                identifiers.add(row.computed(COMPUTED_UNIT_IDENTIFIER));
-            }
-        }
-        if (identifiers.isEmpty()) {
-            return;
-        }
-        Set<String> active = importRepository.activeSerializedIdentifiers(companyId, identifiers);
-        if (active.isEmpty()) {
-            return;
-        }
-        for (ParsedProductImportRow row : rows) {
-            if (!isSerializedRow(row)) {
-                continue;
-            }
-            String identifier = row.computed(COMPUTED_UNIT_IDENTIFIER).toLowerCase(Locale.ROOT);
-            if (!identifier.isBlank() && active.contains(identifier)) {
-                boolean imeiTracking = "IMEI".equals(row.computed(COMPUTED_TRACKING_TYPE));
-                row.addError(imeiTracking ? "imei" : "serial_number",
-                        "SERIALIZED_IDENTIFIER_EXISTS",
-                        "This IMEI or serial already exists as an active inventory unit",
-                        row.computed(COMPUTED_UNIT_IDENTIFIER));
-            }
-        }
-    }
-
-    /**
-     * Rows of the same serialized product group must agree on product-level
-     * fields; the first row wins and later conflicts get a warning.
-     */
-    private void warnGroupConflicts(List<ParsedProductImportRow> rows) {
-        Map<String, ParsedProductImportRow> firstByGroup = new HashMap<>();
-        for (ParsedProductImportRow row : rows) {
-            if (!isSerializedRow(row)) {
-                continue;
-            }
-            String groupKey = row.computed(COMPUTED_GROUP_KEY);
-            ParsedProductImportRow first = firstByGroup.putIfAbsent(groupKey, row);
-            if (first == null) {
-                continue;
-            }
-            for (String field : List.of("purchase_price", "selling_price", "wholesale_price", "supplier_name", "unit_cost")) {
-                if (!normalize(row.value(field)).equals(normalize(first.value(field)))) {
-                    row.addWarning(field, "GROUP_VALUE_CONFLICT",
-                            "Rows of the same product group have different " + field + "; the first row's value is used", row.value(field));
-                }
-            }
-            if ("COLUMN".equals(row.computed(COMPUTED_IDENTIFIER_SOURCE))
-                    && !normalize(row.value("barcode")).equals(normalize(first.value("barcode")))) {
-                row.addWarning("barcode", "GROUP_BARCODE_CONFLICT",
-                        "Rows of the same product group have different barcodes; the first row's barcode is used as the product barcode", row.value("barcode"));
-            }
         }
     }
 
@@ -658,53 +603,141 @@ public class ProductImportValidationService {
         }
     }
 
-    /**
-     * Group-aware duplicate detection: rows of the same serialized product
-     * group legitimately share sku/barcode (one product, many units), so a
-     * value only counts as duplicated when it appears in more than one
-     * distinct context (different groups, or standalone QUANTITY rows).
-     */
-    private void markFileDuplicates(List<ParsedProductImportRow> rows, String field, String code, String message) {
-        Map<String, Set<String>> contexts = new HashMap<>();
-        for (ParsedProductImportRow row : rows) {
-            String value = normalize(row.value(field));
-            if (!value.isBlank()) {
-                contexts.computeIfAbsent(value, key -> new HashSet<>()).add(duplicateContext(row));
-            }
-        }
-        for (ParsedProductImportRow row : rows) {
-            String value = normalize(row.value(field));
-            if (!value.isBlank() && contexts.getOrDefault(value, Set.of()).size() > 1) {
-                row.markDuplicate(field, code, message, row.value(field));
-            }
-        }
-    }
-
     private String duplicateContext(ParsedProductImportRow row) {
         return isSerializedRow(row)
                 ? "G:" + row.computed(COMPUTED_GROUP_KEY)
                 : "R:" + row.getRowNumber();
     }
 
-    private Set<String> nonBlankValues(List<ParsedProductImportRow> rows, String field) {
-        Set<String> values = new HashSet<>();
-        for (ParsedProductImportRow row : rows) {
-            String value = normalize(row.value(field));
-            if (!value.isBlank()) {
-                values.add(value);
+    private final class ValidationIndex {
+        private final DuplicateIndex skuContexts = new DuplicateIndex();
+        private final DuplicateIndex barcodeContexts = new DuplicateIndex();
+        private final Set<String> barcodes = new HashSet<>();
+        private final Set<String> serializedIdentifiers = new HashSet<>();
+        private final Set<String> duplicateSerializedIdentifiers = new HashSet<>();
+        private final Map<String, GroupReference> firstGroupValues = new HashMap<>();
+
+        void observe(ParsedProductImportRow row) {
+            String context = duplicateContext(row);
+            skuContexts.observe(normalize(row.value("sku")), context);
+            String barcode = normalize(row.value("barcode"));
+            barcodeContexts.observe(barcode, context);
+            if (!barcode.isBlank()) {
+                barcodes.add(barcode);
+            }
+            if (!isSerializedRow(row)) {
+                return;
+            }
+            String identifier = row.computed(COMPUTED_UNIT_IDENTIFIER).toLowerCase(Locale.ROOT);
+            if (!identifier.isBlank() && !serializedIdentifiers.add(identifier)) {
+                duplicateSerializedIdentifiers.add(identifier);
+            }
+            firstGroupValues.computeIfAbsent(row.computed(COMPUTED_GROUP_KEY), ignored -> {
+                Map<String, String> values = new HashMap<>();
+                for (String field : GROUP_CONSISTENCY_FIELDS) {
+                    values.put(field, normalize(row.value(field)));
+                }
+                return new GroupReference(Map.copyOf(values), normalize(row.value("barcode")));
+            });
+        }
+
+        Set<String> barcodes() {
+            return Set.copyOf(barcodes);
+        }
+
+        Set<String> serializedIdentifiers() {
+            return Set.copyOf(serializedIdentifiers);
+        }
+
+        boolean duplicateSku(ParsedProductImportRow row) {
+            return skuContexts.isDuplicate(normalize(row.value("sku")));
+        }
+
+        boolean duplicateBarcode(ParsedProductImportRow row) {
+            return barcodeContexts.isDuplicate(normalize(row.value("barcode")));
+        }
+
+        boolean duplicateSerializedIdentifier(ParsedProductImportRow row) {
+            return isSerializedRow(row)
+                    && duplicateSerializedIdentifiers.contains(
+                    row.computed(COMPUTED_UNIT_IDENTIFIER).toLowerCase(Locale.ROOT));
+        }
+
+        boolean activeSerializedIdentifier(ParsedProductImportRow row, Set<String> activeIdentifiers) {
+            return isSerializedRow(row)
+                    && activeIdentifiers.contains(
+                    row.computed(COMPUTED_UNIT_IDENTIFIER).toLowerCase(Locale.ROOT));
+        }
+
+        void warnGroupConflict(ParsedProductImportRow row) {
+            if (!isSerializedRow(row)) {
+                return;
+            }
+            GroupReference first = firstGroupValues.get(row.computed(COMPUTED_GROUP_KEY));
+            if (first == null) {
+                return;
+            }
+            for (String field : GROUP_CONSISTENCY_FIELDS) {
+                if (!normalize(row.value(field)).equals(first.values().get(field))) {
+                    row.addWarning(field, "GROUP_VALUE_CONFLICT",
+                            "Rows of the same product group have different " + field
+                                    + "; the first row's value is used", row.value(field));
+                }
+            }
+            if ("COLUMN".equals(row.computed(COMPUTED_IDENTIFIER_SOURCE))
+                    && !normalize(row.value("barcode")).equals(first.barcode())) {
+                row.addWarning("barcode", "GROUP_BARCODE_CONFLICT",
+                        "Rows of the same product group have different barcodes; the first row's barcode is used as the product barcode",
+                        row.value("barcode"));
             }
         }
-        return values;
     }
 
-    private int count(List<ParsedProductImportRow> rows, ProductImportRowStatus status) {
-        int count = 0;
-        for (ParsedProductImportRow row : rows) {
-            if (row.getStatus() == status) {
-                count++;
+    private static final class DuplicateIndex {
+        private final Map<String, String> firstContext = new HashMap<>();
+        private final Set<String> duplicates = new HashSet<>();
+
+        void observe(String value, String context) {
+            if (value.isBlank()) {
+                return;
+            }
+            String first = firstContext.putIfAbsent(value, context);
+            if (first != null && !first.equals(context)) {
+                duplicates.add(value);
             }
         }
-        return count;
+
+        boolean isDuplicate(String value) {
+            return !value.isBlank() && duplicates.contains(value);
+        }
+    }
+
+    private record GroupReference(Map<String, String> values, String barcode) {
+    }
+
+    private record ValidationLookups(Set<String> categories,
+                                     Set<String> units,
+                                     Set<String> suppliers,
+                                     Map<String, Long> existingByBarcode,
+                                     Set<String> activeIdentifiers) {
+    }
+
+    private static final class ValidationCounts {
+        private int totalRows;
+        private int validRows;
+        private int warningRows;
+        private int invalidRows;
+        private int duplicateRows;
+
+        void accept(ParsedProductImportRow row) {
+            totalRows++;
+            switch (row.getStatus()) {
+                case VALID -> validRows++;
+                case WARNING -> warningRows++;
+                case INVALID -> invalidRows++;
+                case DUPLICATE -> duplicateRows++;
+            }
+        }
     }
 
     private Map<String, Object> settings(ProductImportMode mode, boolean createMissingCategories,
@@ -735,6 +768,28 @@ public class ProductImportValidationService {
             return builder.toString();
         } catch (NoSuchAlgorithmException | IOException ex) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "CSV_HASH_FAILED", "Unable to hash CSV file");
+        }
+    }
+
+    private void generateAndStoreErrorReport(int companyId, int branchId, long batchId) {
+        Path temporaryReport = null;
+        try {
+            temporaryReport = Files.createTempFile("vls-product-import-errors-", ".csv");
+            try (OutputStream output = Files.newOutputStream(temporaryReport)) {
+                errorReportService.writeErrorReportCsv(companyId, branchId, batchId, output);
+            }
+            fileStorageService.storeErrorReportCsv(companyId, branchId, batchId, temporaryReport);
+        } catch (IOException failure) {
+            throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "IMPORT_ERROR_REPORT_FAILED",
+                    "Unable to generate import error report");
+        } finally {
+            if (temporaryReport != null) {
+                try {
+                    Files.deleteIfExists(temporaryReport);
+                } catch (IOException ignored) {
+                    log.warn("Unable to delete temporary product import error report: {}", temporaryReport);
+                }
+            }
         }
     }
 

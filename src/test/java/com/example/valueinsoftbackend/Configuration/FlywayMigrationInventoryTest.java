@@ -12,6 +12,129 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 class FlywayMigrationInventoryTest {
 
     @Test
+    void supplierAndExpenseFoundationIsFlywayOwnedAndBackfillsExistingTenants() throws Exception {
+        ClassPathResource migration = new ClassPathResource(
+                "db/migration/V220__supplier_expense_flyway_ownership.sql"
+        );
+
+        assertTrue(migration.exists(), "Missing supplier/expense ownership migration resource");
+        String sql = new String(migration.getInputStream().readAllBytes(), StandardCharsets.UTF_8).toLowerCase();
+        assertTrue(sql.contains("ensure_supplier_lifecycle_for_branch"));
+        assertTrue(sql.contains("ensure_expense_foundation_for_tenant"));
+        assertTrue(sql.contains("set local lock_timeout = '3s'"));
+        assertTrue(sql.contains("normalizedsuppliername"));
+        assertTrue(sql.contains("expensesstatichistory"));
+        assertTrue(sql.contains("provision_branch_legacy_tables_v214"));
+        assertTrue(sql.contains("complete_new_company_tenant_provisioning_v215"));
+        assertTrue(sql.contains("from public.\"branch\""));
+        assertTrue(sql.contains("from public.\"company\""));
+        assertFalse(sql.contains("owner to postgres"));
+    }
+
+    @Test
+    void branchOnboardingProgressMigrationIsBranchScopedAndConstrained() throws Exception {
+        ClassPathResource migration = new ClassPathResource(
+                "db/migration/V219__branch_onboarding_progress.sql"
+        );
+
+        assertTrue(migration.exists(), "Missing branch onboarding progress migration resource");
+        String sql = new String(migration.getInputStream().readAllBytes(), StandardCharsets.UTF_8).toLowerCase();
+        assertTrue(sql.contains("branch_onboarding_progress"));
+        assertTrue(sql.contains("primary key (company_id, branch_id, step_key)"));
+        assertTrue(sql.contains("on delete cascade"));
+        assertTrue(sql.contains("'suppliers', 'inventory', 'team', 'launch'"));
+        assertTrue(sql.contains("'pending', 'skipped', 'completed'"));
+    }
+
+    @Test
+    void standardFiscalCalendarFallbackIsSafeAndEndsAtYearEnd() throws Exception {
+        ClassPathResource migration = new ClassPathResource(
+                "db/migration/V218__standard_fiscal_calendar_fallback.sql"
+        );
+
+        assertTrue(migration.exists(), "Missing standard fiscal-calendar fallback migration resource");
+        String sql = new String(migration.getInputStream().readAllBytes(), StandardCharsets.UTF_8).toLowerCase();
+        assertTrue(sql.contains("ensure_standard_finance_fiscal_period"));
+        assertTrue(sql.contains("pg_advisory_xact_lock"));
+        assertTrue(sql.contains("make_date(extract(year from target_posting_date)::integer, 12, 31)"));
+        assertTrue(sql.contains("status in ('open', 'soft_locked')"));
+        assertTrue(sql.contains("status <> 'archived'"));
+        assertTrue(sql.contains("from public.\"company\" company"),
+                "Existing companies without calendars must be backfilled by Flyway");
+    }
+
+    @Test
+    void onboardingPaymentStatusMigrationMatchesApplicationLifecycle() throws Exception {
+        ClassPathResource migration = new ClassPathResource(
+                "db/migration/V217__extend_onboarding_payment_statuses.sql"
+        );
+
+        assertTrue(migration.exists(), "Missing onboarding payment-status migration resource");
+        String sql = new String(migration.getInputStream().readAllBytes(), StandardCharsets.UTF_8).toLowerCase();
+        assertTrue(sql.contains("drop constraint if exists chk_onboarding_states_status"));
+        assertTrue(sql.contains("'awaiting_payment'"));
+        assertTrue(sql.contains("'completed'"));
+        assertTrue(sql.contains("validate constraint chk_onboarding_states_status"));
+    }
+
+    @Test
+    void readyOnboardingMigrationSeedsWorkshopAndMobileDefaultsWithoutProducts() throws Exception {
+        ClassPathResource migration = new ClassPathResource(
+                "db/migration/V216__workshop_mobile_ready_onboarding_defaults.sql"
+        );
+
+        assertTrue(migration.exists(), "Missing workshop/mobile ready-onboarding migration resource");
+        String sql = new String(migration.getInputStream().readAllBytes(), StandardCharsets.UTF_8).toLowerCase();
+        assertTrue(sql.contains("workshop_retail_service"));
+        assertTrue(sql.contains("'auto', 'auto_part'"));
+        assertTrue(sql.contains("mobile_spare_part"));
+        assertTrue(sql.contains("config_version = 'v2'"));
+        assertFalse(sql.contains("insert into public.inventory_product (") || sql.contains("insert into %i.inventory_product ("),
+                "Ready-onboarding defaults must not create live inventory products");
+    }
+
+    @Test
+    void newCompanyProvisioningMigrationOwnsAllPostLegacyTenantModulesAndVerification() throws Exception {
+        ClassPathResource migration = new ClassPathResource(
+                "db/migration/V215__complete_new_company_tenant_provisioning.sql"
+        );
+
+        assertTrue(migration.exists(), "Missing new-company tenant provisioning migration resource");
+        String sql = new String(migration.getInputStream().readAllBytes(), StandardCharsets.UTF_8).toLowerCase();
+        assertTrue(sql.contains("complete_new_company_tenant_provisioning"));
+        assertTrue(sql.contains("finalize_new_company_defaults"));
+        assertTrue(sql.contains("ensure_hr_payroll_foundation_for_tenant"));
+        assertTrue(sql.contains("create_offline_sync_tables_for_tenant"));
+        assertTrue(sql.contains("create_inventory_pricing_engine_tables_for_tenant"));
+        assertTrue(sql.contains("ensure_inventory_import_current_for_tenant"));
+        assertTrue(sql.contains("create_inventory_product_import_tables_for_tenant"));
+        assertTrue(sql.contains("inventory_import_audit_log"));
+        assertTrue(sql.contains("original_file_key"));
+        assertTrue(sql.contains("ensure_loyalty_for_tenant"));
+        assertTrue(sql.contains("'inventory_import_batch'"));
+        assertTrue(sql.contains("'loyalty_program_config'"));
+        assertTrue(sql.contains("ensure_inventory_product_draft_approval_for_tenant"));
+        assertTrue(sql.contains("company_tenant_schema_version"));
+        assertFalse(sql.contains("where schema_name ~ '^c_"),
+                "The new-company migration must not mutate every existing tenant schema");
+    }
+
+    @Test
+    void branchCreationLifecycleMigrationOwnsRetryAndProvisioningInvariants() throws Exception {
+        ClassPathResource migration = new ClassPathResource(
+                "db/migration/V214__harden_branch_creation_lifecycle.sql"
+        );
+
+        assertTrue(migration.exists(), "Missing branch creation lifecycle migration resource");
+        String sql = new String(migration.getInputStream().readAllBytes(), StandardCharsets.UTF_8).toLowerCase();
+        assertTrue(sql.contains("creationrequestid"));
+        assertTrue(sql.contains("pg_advisory_xact_lock"));
+        assertTrue(sql.contains("provision_branch_legacy_tables"));
+        assertTrue(sql.contains("add_offline_sync_columns_to_table"));
+        assertTrue(sql.contains("create_pos_receipt_sequences_tables_for_tenant"));
+    }
+
+    @Test
     void configurationMigrationSetExistsThroughV36() {
         String[] migrations = {
                 "db/migration/V6__configuration_platform_auth_foundation.sql",
@@ -388,5 +511,40 @@ class FlywayMigrationInventoryTest {
         assertTrue(sql.contains("ACCOUNT_CODE = '6600'"));
         assertTrue(sql.contains("FINANCE_ACCOUNT_MAPPING"));
         assertTrue(sql.contains("NOT EXISTS"));
+    }
+
+    @Test
+    void serializedUnitTemplateOverrideMigrationUsesQuotedCompanyTable() throws IOException {
+        ClassPathResource migration = new ClassPathResource(
+                "db/migration/V190__serialized_unit_template_overrides.sql"
+        );
+
+        assertTrue(migration.exists(), "Missing serialized unit template override migration resource");
+
+        String sql = new String(migration.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        assertTrue(sql.contains("FROM public.\"Company\""),
+                "Tenant discovery must use PostgreSQL's case-sensitive public.\"Company\" table");
+        assertFalse(sql.contains("FROM public.company"),
+                "Lowercase public.company does not exist in the production schema");
+        assertTrue(sql.contains("template_key_override"));
+        assertTrue(sql.contains("inventory_unit_template_audit"));
+    }
+
+    @Test
+    void reportingSemanticLayerUsesCalendarDateArithmeticForTimestampDueDates() throws IOException {
+        ClassPathResource migration = new ClassPathResource(
+                "db/migration/V196__reporting_semantic_layer_views.sql"
+        );
+
+        assertTrue(migration.exists(), "Missing reporting semantic-layer migration resource");
+
+        String sql = new String(migration.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        assertTrue(sql.contains("GREATEST(0, CURRENT_DATE - i.due_date::date)::int AS days_overdue"));
+        assertTrue(sql.contains("WHEN CURRENT_DATE <= i.due_date::date"));
+        assertTrue(sql.contains("WHEN CURRENT_DATE - i.due_date::date <= 30"));
+        assertTrue(sql.contains("WHEN CURRENT_DATE - i.due_date::date <= 60"));
+        assertTrue(sql.contains("WHEN CURRENT_DATE - i.due_date::date <= 90"));
+        assertFalse(sql.contains("GREATEST(0, (CURRENT_DATE - i.due_date))"),
+                "Subtracting a TIMESTAMP due date produces an interval that cannot be compared with integer zero");
     }
 }

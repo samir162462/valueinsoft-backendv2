@@ -38,4 +38,19 @@ class ProductQueryBuilderTest {
         assertTrue(spec.dataSql().contains("COALESCE(ibp.category_name, prod.major"));
         assertTrue(spec.dataSql().contains("COALESCE(ibp.subcategory_name, prod.product_type"));
     }
+
+    @Test
+    void defaultSellableSearchKeepsNonInventoryServicesAvailable() {
+        ProductQuerySpec spec = ProductQueryBuilder.buildTextSearchQuery(
+                new String[]{"delivery"},
+                "1074",
+                1095,
+                null,
+                new PageHandler("productId", 1, 25),
+                true);
+
+        assertTrue(spec.dataSql().contains(
+                "CASE WHEN COALESCE(prod.track_inventory, TRUE) = FALSE THEN 2147483647"));
+        assertTrue(spec.dataSql().contains("<> 0"));
+    }
 }

@@ -4,6 +4,7 @@ import com.example.valueinsoftbackend.DatabaseRequests.DbPOS.DbInventoryProductT
 import com.example.valueinsoftbackend.DatabaseRequests.DbPOS.DbInventoryProductUnitRepository;
 import com.example.valueinsoftbackend.DatabaseRequests.DbPOS.DbInventoryStockMovementRepository;
 import com.example.valueinsoftbackend.DatabaseRequests.InventoryWorkspace.DbInventoryWorkspaceCommandGateway;
+import com.example.valueinsoftbackend.DatabaseRequests.InventoryCatalog.InventoryCatalogRepository;
 import com.example.valueinsoftbackend.ExceptionPack.ApiException;
 import com.example.valueinsoftbackend.Model.Inventory.InventoryMovementType;
 import com.example.valueinsoftbackend.Model.Inventory.InventoryStockMovement;
@@ -17,6 +18,8 @@ import com.example.valueinsoftbackend.Model.Request.Inventory.SerializedUnitStoc
 import com.example.valueinsoftbackend.Model.Request.Inventory.SerializedUnitTransferRequest;
 import com.example.valueinsoftbackend.Model.ResponseModel.Inventory.SerializedUnitScanResponse;
 import com.example.valueinsoftbackend.Service.finance.FinanceOperationalPostingService;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
@@ -26,6 +29,8 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -42,18 +47,24 @@ public class SerializedInventoryService {
     private final DbInventoryStockMovementRepository stockMovementRepository;
     private final FinanceOperationalPostingService financeOperationalPostingService;
     private final DbInventoryWorkspaceCommandGateway workspaceCommandGateway;
+    private final InventoryCatalogRepository inventoryCatalogRepository;
+    private final ObjectMapper objectMapper;
 
     @Autowired
     public SerializedInventoryService(DbInventoryProductUnitRepository productUnitRepository,
                                       DbInventoryProductTrackingRepository productTrackingRepository,
                                       DbInventoryStockMovementRepository stockMovementRepository,
                                       FinanceOperationalPostingService financeOperationalPostingService,
-                                      DbInventoryWorkspaceCommandGateway workspaceCommandGateway) {
+                                      DbInventoryWorkspaceCommandGateway workspaceCommandGateway,
+                                      InventoryCatalogRepository inventoryCatalogRepository,
+                                      ObjectMapper objectMapper) {
         this.productUnitRepository = productUnitRepository;
         this.productTrackingRepository = productTrackingRepository;
         this.stockMovementRepository = stockMovementRepository;
         this.financeOperationalPostingService = financeOperationalPostingService;
         this.workspaceCommandGateway = workspaceCommandGateway;
+        this.inventoryCatalogRepository = inventoryCatalogRepository;
+        this.objectMapper = objectMapper;
     }
 
     @Transactional
@@ -510,6 +521,128 @@ public class SerializedInventoryService {
                 requirePositive(productId, "productId"),
                 status
         );
+    }
+
+    @Transactional
+    public ProductUnit updateSerializedUnitTemplateOverride(long companyId,
+                                                            long branchId,
+                                                            long productId,
+                                                            long productUnitId,
+                                                            String templateKeyOverrideInput,
+                                                            Map<String, Object> attributeOverridesInput,
+                                                            long expectedVersion,
+                                                            String actorName) {
+        long safeCompanyId = requirePositive(companyId, "companyId");
+        long safeBranchId = requirePositive(branchId, "branchId");
+        long safeProductId = requirePositive(productId, "productId");
+        long safeProductUnitId = requirePositive(productUnitId, "productUnitId");
+        if (expectedVersion < 0) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "SERIALIZED_UNIT_VERSION_INVALID", "expectedVersion must be zero or greater");
+        }
+        String actor = requireNonBlank(actorName, "actorName");
+
+        ProductUnit unit = productUnitRepository.findById(safeCompanyId, safeProductUnitId)
+                .filter(found -> found.getBranchId() == safeBranchId)
+                .filter(found -> found.getProductId() == safeProductId)
+                .orElseThrow(() -> new ApiException(
+                        HttpStatus.NOT_FOUND,
+                        "SERIALIZED_UNIT_NOT_FOUND",
+                        "Unit was not found for this product and branch"
+                ));
+        if (unit.getStatus() != ProductUnitStatus.AVAILABLE) {
+            throw new ApiException(HttpStatus.CONFLICT, "SERIALIZED_UNIT_NOT_EDITABLE", "Only available units can change template overrides");
+        }
+
+        Map<String, Object> product = inventoryCatalogRepository
+                .findById((int) safeCompanyId, (int) safeBranchId, safeProductId)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "PRODUCT_NOT_FOUND", "Product was not found for this branch"));
+        String productTemplateKey = requireNonBlank(String.valueOf(product.get("templateKey")), "productTemplateKey");
+        String businessLineKey = requireNonBlank(String.valueOf(product.get("businessLineKey")), "businessLineKey");
+        String requestedOverride = blankToNull(templateKeyOverrideInput);
+        if (requestedOverride != null && requestedOverride.equals(productTemplateKey)) {
+            requestedOverride = null;
+        }
+        String effectiveTemplateKey = requestedOverride == null ? productTemplateKey : requestedOverride;
+
+        Map<String, Object> metadata = inventoryCatalogRepository.metadata((int) safeCompanyId, (int) safeBranchId);
+        Map<String, Object> template = asMapList(metadata.get("templates")).stream()
+                .filter(candidate -> effectiveTemplateKey.equals(String.valueOf(candidate.get("templateKey"))))
+                .findFirst()
+                .orElseThrow(() -> new ApiException(HttpStatus.BAD_REQUEST, "UNIT_TEMPLATE_INVALID", "Selected template is not active"));
+        if (!Boolean.TRUE.equals(template.get("supportsSerial"))) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "UNIT_TEMPLATE_NOT_SERIALIZED", "Selected template does not support IMEI or serial units");
+        }
+        if (!businessLineKey.equals(String.valueOf(template.get("businessLineKey")))) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "UNIT_TEMPLATE_BUSINESS_LINE_MISMATCH", "Unit template must use the product business line");
+        }
+
+        Map<String, Object> overrides = new LinkedHashMap<>();
+        if (attributeOverridesInput != null) {
+            attributeOverridesInput.forEach((key, value) -> {
+                if (key != null && !key.isBlank()) overrides.put(key.trim(), value);
+            });
+        }
+        List<Map<String, Object>> definitions = asMapList(metadata.get("attributeDefinitions")).stream()
+                .filter(definition -> effectiveTemplateKey.equals(String.valueOf(definition.get("templateKey"))))
+                .toList();
+        Set<String> allowedKeys = definitions.stream()
+                .map(definition -> String.valueOf(definition.get("attributeKey")))
+                .collect(java.util.stream.Collectors.toSet());
+        Set<String> unknownKeys = new HashSet<>(overrides.keySet());
+        unknownKeys.removeAll(allowedKeys);
+        if (!unknownKeys.isEmpty()) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "UNIT_TEMPLATE_ATTRIBUTES_INVALID", "Unknown unit template attributes: " + String.join(", ", unknownKeys));
+        }
+
+        Map<String, Object> effectiveAttributes = new LinkedHashMap<>(asMap(product.get("attributes")));
+        effectiveAttributes.putAll(overrides);
+        List<String> missingRequired = requestedOverride == null ? List.of() : definitions.stream()
+                .filter(definition -> Boolean.TRUE.equals(definition.get("required")))
+                .map(definition -> String.valueOf(definition.get("attributeKey")))
+                .filter(key -> !hasAttributeValue(effectiveAttributes.get(key)))
+                .toList();
+        if (!missingRequired.isEmpty()) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "UNIT_TEMPLATE_REQUIRED_ATTRIBUTES_MISSING", "Required unit attributes are missing: " + String.join(", ", missingRequired));
+        }
+
+        String newOverridesJson = writeJson(overrides);
+        JsonNode oldOverrides = unit.getAttributeOverrides();
+        String oldOverridesJson = oldOverrides == null || !oldOverrides.isObject() ? "{}" : oldOverrides.toString();
+        int updated = productUnitRepository.updateUnitTemplateOverride(
+                safeCompanyId, safeBranchId, safeProductId, safeProductUnitId,
+                expectedVersion, requestedOverride, newOverridesJson, actor);
+        if (updated != 1) {
+            throw new ApiException(HttpStatus.CONFLICT, "SERIALIZED_UNIT_TEMPLATE_UPDATE_CONFLICT", "Unit template changed or the unit is no longer available");
+        }
+        productUnitRepository.insertTemplateOverrideAudit(
+                safeCompanyId, safeBranchId, safeProductId, safeProductUnitId,
+                unit.getTemplateKeyOverride(), requestedOverride,
+                oldOverridesJson, newOverridesJson, actor);
+        return productUnitRepository.findById(safeCompanyId, safeProductUnitId)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "SERIALIZED_UNIT_NOT_FOUND", "Unit was not found after template update"));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> asMap(Object value) {
+        return value instanceof Map<?, ?> map ? (Map<String, Object>) map : Map.of();
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> asMapList(Object value) {
+        return value instanceof List<?> list ? (List<Map<String, Object>>) list : List.of();
+    }
+
+    private static boolean hasAttributeValue(Object value) {
+        if (value == null) return false;
+        return !(value instanceof String text) || !text.isBlank();
+    }
+
+    private String writeJson(Object value) {
+        try {
+            return objectMapper.writeValueAsString(value == null ? Map.of() : value);
+        } catch (Exception exception) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "UNIT_TEMPLATE_ATTRIBUTES_INVALID", "Unit attributes could not be serialized");
+        }
     }
 
     public List<InventoryStockMovement> listProductMovementHistory(long companyId,

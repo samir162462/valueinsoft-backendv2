@@ -214,7 +214,8 @@ public class PlatformAdminCompanyService {
             ensureBranchBelongsToTenant(tenantId, branchId);
         }
         int safeMax = sanitizeLimit(max);
-        return dbClient.getLatestClients(company.getCompanyId(), safeMax, branchId == null ? 0 : branchId);
+        return dbClient.getLatestClientsForPlatform(
+                company.getCompanyId(), safeMax, branchId == null ? 0 : branchId);
     }
 
     public ArrayList<Product> getCompanyProductsForAuthenticatedUser(String authenticatedName,
@@ -228,15 +229,17 @@ public class PlatformAdminCompanyService {
 
         if (branchId != null) {
             ensureBranchBelongsToTenant(tenantId, branchId);
-            products.addAll(dbPosProduct.getProductsAllRange(String.valueOf(branchId), company.getCompanyId(), DEFAULT_PRODUCT_FILTER));
+            products.addAll(dbPosProduct.getLatestProductsForPlatform(
+                    String.valueOf(branchId), company.getCompanyId(), DEFAULT_PRODUCT_FILTER, safeMax));
         } else {
             List<Branch> branches = dbBranch.getBranchByCompanyId(tenantId);
             for (Branch branch : branches) {
                 products.addAll(
-                        dbPosProduct.getProductsAllRange(
+                        dbPosProduct.getLatestProductsForPlatform(
                                 String.valueOf(branch.getBranchID()),
                                 company.getCompanyId(),
-                                DEFAULT_PRODUCT_FILTER
+                                DEFAULT_PRODUCT_FILTER,
+                                safeMax
                         )
                 );
             }

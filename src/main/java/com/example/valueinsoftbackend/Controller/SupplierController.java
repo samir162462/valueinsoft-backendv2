@@ -4,6 +4,7 @@
 
 package com.example.valueinsoftbackend.Controller;
 
+import com.example.valueinsoftbackend.Config.EndpointOwnership;
 import com.example.valueinsoftbackend.Model.InventoryTransaction;
 import com.example.valueinsoftbackend.Model.Request.SupplierArchiveRequest;
 import com.example.valueinsoftbackend.Model.Request.SupplierCreateRequest;
@@ -12,6 +13,8 @@ import com.example.valueinsoftbackend.Model.Request.SupplierUpdateRequest;
 import com.example.valueinsoftbackend.Model.Response.SupplierAgingResponse;
 import com.example.valueinsoftbackend.Model.Response.SupplierAuditResponse;
 import com.example.valueinsoftbackend.Model.Response.SupplierReferenceResponse;
+import com.example.valueinsoftbackend.Model.Response.SupplierReturnsPageResponse;
+import com.example.valueinsoftbackend.Model.Response.SupplierSalesPageResponse;
 import com.example.valueinsoftbackend.Model.Response.SupplierStatementResponse;
 import com.example.valueinsoftbackend.Model.Supplier;
 import com.example.valueinsoftbackend.Model.SupplierBProduct;
@@ -20,12 +23,14 @@ import com.example.valueinsoftbackend.Service.security.TenantScopeGuard;
 import com.example.valueinsoftbackend.Service.SupplierService;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Positive;
 import java.security.Principal;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.HashMap;
 import java.util.List;
@@ -274,7 +279,8 @@ public class SupplierController {
     }
 
     @GetMapping("{companyId}/{branchId}/SupplierSales/{supplierId}")
-    public List<InventoryTransaction> getSupplierSales(
+    @Deprecated(forRemoval = true)
+    public ResponseEntity<List<InventoryTransaction>> getSupplierSales(
             @PathVariable @Positive int supplierId,
             @PathVariable @Positive int companyId,
             @PathVariable @Positive int branchId,
@@ -286,11 +292,38 @@ public class SupplierController {
                 branchId,
                 "suppliers.account.read"
         );
-        return supplierService.getSupplierSales(companyId, branchId, supplierId);
+        String successor = "/suppliers/v2/" + companyId + "/" + branchId + "/"
+                + supplierId + "/sales?size=200";
+        return deprecatedHistoryResponse(
+                successor, supplierService.getSupplierSales(companyId, branchId, supplierId));
+    }
+
+    @GetMapping("/v2/{companyId}/{branchId}/{supplierId}/sales")
+    @EndpointOwnership(
+            consumer = EndpointOwnership.Consumer.BRANCH_UI,
+            owner = "supplier-details",
+            capability = "suppliers.account.read",
+            dataScope = EndpointOwnership.DataScope.COMPANY_BRANCH
+    )
+    public SupplierSalesPageResponse getSupplierSalesPage(
+            @PathVariable @Positive int supplierId,
+            @PathVariable @Positive int companyId,
+            @PathVariable @Positive int branchId,
+            @RequestParam(required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant beforeTime,
+            @RequestParam(required = false) @Positive Integer beforeId,
+            @RequestParam(required = false) @Positive Integer size,
+            Principal principal
+    ) {
+        authorizationService.assertAuthenticatedCapability(
+                principal.getName(), companyId, branchId, "suppliers.account.read");
+        return supplierService.getSupplierSalesPage(
+                companyId, branchId, supplierId, beforeTime, beforeId, size);
     }
 
     @GetMapping("{companyId}/{branchId}/SupplierBProduct/{supplierId}")
-    public List<SupplierBProduct> getSupplierBProduct(
+    @Deprecated(forRemoval = true)
+    public ResponseEntity<List<SupplierBProduct>> getSupplierBProduct(
             @PathVariable @Positive int supplierId,
             @PathVariable @Positive int companyId,
             @PathVariable @Positive int branchId,
@@ -302,7 +335,33 @@ public class SupplierController {
                 branchId,
                 "suppliers.account.read"
         );
-        return supplierService.getSupplierBoughtProducts(companyId, branchId, supplierId);
+        String successor = "/suppliers/v2/" + companyId + "/" + branchId + "/"
+                + supplierId + "/returns?size=200";
+        return deprecatedHistoryResponse(
+                successor, supplierService.getSupplierBoughtProducts(companyId, branchId, supplierId));
+    }
+
+    @GetMapping("/v2/{companyId}/{branchId}/{supplierId}/returns")
+    @EndpointOwnership(
+            consumer = EndpointOwnership.Consumer.BRANCH_UI,
+            owner = "supplier-details",
+            capability = "suppliers.account.read",
+            dataScope = EndpointOwnership.DataScope.COMPANY_BRANCH
+    )
+    public SupplierReturnsPageResponse getSupplierReturnsPage(
+            @PathVariable @Positive int supplierId,
+            @PathVariable @Positive int companyId,
+            @PathVariable @Positive int branchId,
+            @RequestParam(required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant beforeTime,
+            @RequestParam(required = false) @Positive Integer beforeId,
+            @RequestParam(required = false) @Positive Integer size,
+            Principal principal
+    ) {
+        authorizationService.assertAuthenticatedCapability(
+                principal.getName(), companyId, branchId, "suppliers.account.read");
+        return supplierService.getSupplierReturnsPage(
+                companyId, branchId, supplierId, beforeTime, beforeId, size);
     }
 
     @PostMapping("{companyId}/{branchId}/saveSupplierBProduct/{productId}")
@@ -321,5 +380,13 @@ public class SupplierController {
         );
         return ResponseEntity.status(HttpStatus.ACCEPTED)
                 .body(supplierService.createSupplierBoughtProduct(companyId, branchId, productId, requestBody));
+    }
+
+    private <T> ResponseEntity<List<T>> deprecatedHistoryResponse(String successor, List<T> body) {
+        return ResponseEntity.ok()
+                .header("Deprecation", "true")
+                .header("Sunset", "Wed, 30 Sep 2026 23:59:59 GMT")
+                .header("Link", "<" + successor + ">; rel=\"successor-version\"")
+                .body(body);
     }
 }

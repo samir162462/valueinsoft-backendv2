@@ -13,8 +13,14 @@ import java.math.BigDecimal;
 public class InventoryCatalogItem {
     private Long productId;
     private String productName;
+    private String nameAr;
+    private String nameEn;
+    private String itemType;
+    private String lifecycleStatus;
+    private String sku;
     private String barcode;
     private String serial;
+    private String imgFile;
     private String trackingType;
     private java.util.List<Long> productUnitIds;
     private java.util.List<String> unitIdentifiers;
@@ -37,6 +43,10 @@ public class InventoryCatalogItem {
     private String supplierName;
     private Integer quantityOnHand;
     private Integer reservedQuantity;
+    private Integer availableQuantity;
+    private Integer incomingQuantity;
+    private Integer forecastQuantity;
+    private Integer reorderPoint;
     private Long balanceVersion;
     private String stockStatus;
     private Boolean lowStock;
@@ -44,6 +54,7 @@ public class InventoryCatalogItem {
     private Boolean used;
     private Integer sellPrice;
     private Integer buyPrice;
+    private BigDecimal marginPct;
     private String lastMovementAt;
     private String updatedAt;
 

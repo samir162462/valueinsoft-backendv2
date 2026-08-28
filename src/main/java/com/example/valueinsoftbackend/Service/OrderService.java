@@ -76,7 +76,26 @@ public class OrderService {
         TenantSqlIdentifiers.requirePositive(companyId, "companyId");
         Order order = toOrder(request);
         if (posSalePostingService != null) {
+            // postSale runs the same shift assertion itself, so it is not repeated here.
             return posSalePostingService.postSale(companyId, order);
+        }
+        // Legacy path, taken only when the posting service is absent. The shift assertion
+        // has to be duplicated rather than shared, because it must run before addOrder and
+        // there is no common seam between the two paths.
+        if (order.getExpectedShiftId() != null) {
+            com.example.valueinsoftbackend.Model.Shift.Shift openShift =
+                    dbPosShiftPeriod.getActiveShift(companyId, order.getBranchId());
+            if (openShift == null) {
+                throw new com.example.valueinsoftbackend.ExceptionPack.ApiException(
+                        org.springframework.http.HttpStatus.CONFLICT, "POS_SHIFT_CLOSED",
+                        "The shift this sale belongs to is no longer open");
+            }
+            if (!order.getExpectedShiftId().equals(openShift.getShiftId())) {
+                throw new com.example.valueinsoftbackend.ExceptionPack.ApiException(
+                        org.springframework.http.HttpStatus.CONFLICT, "POS_SHIFT_MISMATCH",
+                        "This sale belongs to shift " + order.getExpectedShiftId()
+                                + ", but shift " + openShift.getShiftId() + " is currently open");
+            }
         }
         com.example.valueinsoftbackend.Model.Response.CreateOrderResult result = dbPosOrder.addOrder(order, companyId);
         
@@ -457,6 +476,7 @@ public class OrderService {
         order.setPaidNowAmount(request.paidNowAmount());
         order.setReceivablePartyType(request.receivablePartyType());
         order.setReceivableSupplierId(request.receivableSupplierId());
+        order.setExpectedShiftId(request.expectedShiftId());
         return order;
     }
 }

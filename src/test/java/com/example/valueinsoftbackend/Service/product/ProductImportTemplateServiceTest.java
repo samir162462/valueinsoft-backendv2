@@ -1,9 +1,11 @@
 package com.example.valueinsoftbackend.Service.product;
 
+import com.example.valueinsoftbackend.Model.Configuration.BusinessPackageConfig;
 import com.example.valueinsoftbackend.Model.Inventory.TrackingType;
 import com.example.valueinsoftbackend.Model.InventoryImport.ParsedProductImportRow;
 import com.example.valueinsoftbackend.Model.InventoryImport.ProductImportMode;
 import com.example.valueinsoftbackend.Model.Product;
+import com.example.valueinsoftbackend.Service.BusinessPackageCatalogService;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockMultipartFile;
 
@@ -23,7 +25,7 @@ class ProductImportTemplateServiceTest {
         when(productService.getProductsAllRange("1074", 1095, null)).thenReturn(List.of(
                 product(1), product(2), product(3), product(4), product(5), product(6)
         ));
-        ProductImportTemplateService templateService = new ProductImportTemplateService(productService);
+        ProductImportTemplateService templateService = new ProductImportTemplateService(productService, mobilePackageCatalog());
         ProductImportCsvParserService parserService = new ProductImportCsvParserService(
                 templateService,
                 100,
@@ -54,7 +56,7 @@ class ProductImportTemplateServiceTest {
     void updateSampleKeepsExistingBarcodeAndQuantity() {
         ProductService productService = mock(ProductService.class);
         when(productService.getProductsAllRange("1074", 1095, null)).thenReturn(List.of(product(42)));
-        ProductImportTemplateService templateService = new ProductImportTemplateService(productService);
+        ProductImportTemplateService templateService = new ProductImportTemplateService(productService, mobilePackageCatalog());
         ProductImportCsvParserService parserService = new ProductImportCsvParserService(
                 templateService,
                 100,
@@ -98,5 +100,14 @@ class ProductImportTemplateServiceTest {
         product.setPricingPolicyCode("FIXED_RETAIL");
         product.setTrackingType(TrackingType.QUANTITY);
         return product;
+    }
+
+    private BusinessPackageCatalogService mobilePackageCatalog() {
+        BusinessPackageCatalogService catalog = mock(BusinessPackageCatalogService.class);
+        BusinessPackageConfig businessPackage = new BusinessPackageConfig();
+        businessPackage.setPackageId("mobile_shop");
+        businessPackage.setBusinessType("retail_mobile");
+        when(catalog.getAssignedBusinessPackageForTenant(1095)).thenReturn(businessPackage);
+        return catalog;
     }
 }

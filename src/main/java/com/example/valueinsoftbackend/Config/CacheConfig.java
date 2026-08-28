@@ -1,5 +1,6 @@
 package com.example.valueinsoftbackend.Config;
 
+import com.github.benmanes.caffeine.cache.Caffeine;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.jsontype.impl.LaissezFaireSubTypeValidator;
@@ -7,7 +8,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.cache.autoconfigure.RedisCacheManagerBuilderCustomizer;
 import org.springframework.cache.CacheManager;
 import org.springframework.cache.annotation.EnableCaching;
-import org.springframework.cache.concurrent.ConcurrentMapCacheManager;
+import org.springframework.cache.caffeine.CaffeineCache;
+import org.springframework.cache.support.SimpleCacheManager;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
@@ -18,6 +20,7 @@ import org.springframework.data.redis.serializer.GenericJackson2JsonRedisSeriali
 import org.springframework.data.redis.serializer.RedisSerializationContext;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -37,48 +40,62 @@ public class CacheConfig {
     public static final String DASHBOARD_BRANCH_SUMMARY = "dashboardBranchSummary";
     public static final String DASHBOARD_COMPANY_SUMMARY = "dashboardCompanySummary";
     public static final String USER_PERFORMANCE = "userPerformance";
+    public static final String DASHBOARD_CHARTS = "dashboardCharts";
+    public static final String DASHBOARD_TOP_PERFORMERS = "dashboardTopPerformers";
 
-    private static final List<String> CACHE_NAMES = List.of(
-            CATEGORY_JSON_FLAT,
-            CATEGORY_PAIRS,
-            MAIN_MAJORS,
-            COMPANY_BY_OWNER,
-            COMPANY_BRANCHES_BY_USER,
-            COMPANY_BY_ID,
-            BRANCHES_BY_COMPANY,
-            BRANCH_BY_ID,
-            BRANCH_SETTINGS_BUNDLE,
-            DASHBOARD_BRANCH_SUMMARY,
-            DASHBOARD_COMPANY_SUMMARY,
-            USER_PERFORMANCE
+    static final int DEFAULT_LOCAL_MAX_ENTRIES = 256;
+
+    static final Map<String, Duration> CACHE_TTLS = Map.ofEntries(
+            Map.entry(CATEGORY_JSON_FLAT, Duration.ofMinutes(5)),
+            Map.entry(CATEGORY_PAIRS, Duration.ofMinutes(5)),
+            Map.entry(MAIN_MAJORS, Duration.ofMinutes(10)),
+            Map.entry(COMPANY_BY_OWNER, Duration.ofMinutes(5)),
+            Map.entry(COMPANY_BRANCHES_BY_USER, Duration.ofMinutes(5)),
+            Map.entry(COMPANY_BY_ID, Duration.ofMinutes(5)),
+            Map.entry(BRANCHES_BY_COMPANY, Duration.ofMinutes(5)),
+            Map.entry(BRANCH_BY_ID, Duration.ofMinutes(10)),
+            Map.entry(BRANCH_SETTINGS_BUNDLE, Duration.ofMinutes(5)),
+            Map.entry(DASHBOARD_BRANCH_SUMMARY, Duration.ofSeconds(60)),
+            Map.entry(DASHBOARD_COMPANY_SUMMARY, Duration.ofSeconds(60)),
+            Map.entry(USER_PERFORMANCE, Duration.ofSeconds(60)),
+            Map.entry(DASHBOARD_CHARTS, Duration.ofSeconds(60)),
+            Map.entry(DASHBOARD_TOP_PERFORMERS, Duration.ofSeconds(60))
     );
 
     @Bean
     @Primary
     public CacheManager cacheManager(RedisConnectionFactory redisConnectionFactory,
                                      RedisCacheConfiguration redisCacheConfiguration,
-                                     @Value("${vls.cache.redis.enabled:false}") boolean redisEnabled) {
+                                     @Value("${vls.cache.redis.enabled:false}") boolean redisEnabled,
+                                     @Value("${vls.cache.local.maximum-entries-per-cache:256}") int localMaximumEntries) {
         if (!redisEnabled) {
-            return new ConcurrentMapCacheManager(CACHE_NAMES.toArray(String[]::new));
+            return localCacheManager(localMaximumEntries);
         }
 
         return RedisCacheManager.builder(redisConnectionFactory)
                 .cacheDefaults(redisCacheConfiguration)
-                .withInitialCacheConfigurations(Map.ofEntries(
-                        Map.entry(CATEGORY_JSON_FLAT, redisCacheConfiguration.entryTtl(Duration.ofMinutes(5))),
-                        Map.entry(CATEGORY_PAIRS, redisCacheConfiguration.entryTtl(Duration.ofMinutes(5))),
-                        Map.entry(MAIN_MAJORS, redisCacheConfiguration.entryTtl(Duration.ofMinutes(10))),
-                        Map.entry(COMPANY_BY_OWNER, redisCacheConfiguration.entryTtl(Duration.ofMinutes(5))),
-                        Map.entry(COMPANY_BRANCHES_BY_USER, redisCacheConfiguration.entryTtl(Duration.ofMinutes(5))),
-                        Map.entry(COMPANY_BY_ID, redisCacheConfiguration.entryTtl(Duration.ofMinutes(5))),
-                        Map.entry(BRANCHES_BY_COMPANY, redisCacheConfiguration.entryTtl(Duration.ofMinutes(5))),
-                        Map.entry(BRANCH_BY_ID, redisCacheConfiguration.entryTtl(Duration.ofMinutes(10))),
-                        Map.entry(BRANCH_SETTINGS_BUNDLE, redisCacheConfiguration.entryTtl(Duration.ofMinutes(5))),
-                        Map.entry(DASHBOARD_BRANCH_SUMMARY, redisCacheConfiguration.entryTtl(Duration.ofSeconds(60))),
-                        Map.entry(DASHBOARD_COMPANY_SUMMARY, redisCacheConfiguration.entryTtl(Duration.ofSeconds(60))),
-                        Map.entry(USER_PERFORMANCE, redisCacheConfiguration.entryTtl(Duration.ofSeconds(60)))
-                ))
+                .withInitialCacheConfigurations(CACHE_TTLS.entrySet().stream().collect(
+                        java.util.stream.Collectors.toUnmodifiableMap(
+                                Map.Entry::getKey,
+                                entry -> redisCacheConfiguration.entryTtl(entry.getValue()))))
                 .build();
+    }
+
+    SimpleCacheManager localCacheManager(int configuredMaximumEntries) {
+        int maximumEntries = Math.max(1, configuredMaximumEntries);
+        List<CaffeineCache> caches = new ArrayList<>(CACHE_TTLS.size());
+        CACHE_TTLS.forEach((cacheName, ttl) -> {
+            com.github.benmanes.caffeine.cache.Cache<Object, Object> nativeCache = Caffeine.newBuilder()
+                    .maximumSize(maximumEntries)
+                    .expireAfterWrite(ttl)
+                    .recordStats()
+                    .build();
+            caches.add(new CaffeineCache(cacheName, nativeCache, false));
+        });
+
+        SimpleCacheManager cacheManager = new SimpleCacheManager();
+        cacheManager.setCaches(caches);
+        return cacheManager;
     }
 
     @Bean

@@ -30,6 +30,7 @@ import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
 
 import java.sql.Timestamp;
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -152,6 +153,7 @@ class InventoryWorkspaceIntegrationTest extends AbstractIntegrationTest {
                 .andExpect(jsonPath("$.data[0].productId").value(41))
                 .andExpect(jsonPath("$.data[0].stockStatus").value("LOW_STOCK"))
                 .andExpect(jsonPath("$.data[0].buyPrice").doesNotExist())
+                .andExpect(jsonPath("$.data[0].marginPct").doesNotExist())
                 .andExpect(jsonPath("$.pagination.totalRows").value(1))
                 .andExpect(jsonPath("$.chipCounts.low_stock").value(1));
 
@@ -172,9 +174,10 @@ class InventoryWorkspaceIntegrationTest extends AbstractIntegrationTest {
 
         mockMvc.perform(MockMvcRequestBuilders.post("/api/inventory/catalog/search")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(browsePayload()))
+                .content(browsePayload()))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data[0].buyPrice").value(50000));
+                .andExpect(jsonPath("$.data[0].buyPrice").value(50000))
+                .andExpect(jsonPath("$.data[0].marginPct").value(9.09));
     }
 
     @Test
@@ -362,7 +365,7 @@ class InventoryWorkspaceIntegrationTest extends AbstractIntegrationTest {
     }
 
     private InventoryCatalogItem catalogItem() {
-        return new InventoryCatalogItem(
+        InventoryCatalogItem item = new InventoryCatalogItem(
                 41L,
                 "iPhone 15",
                 "IPH-001",
@@ -387,6 +390,13 @@ class InventoryWorkspaceIntegrationTest extends AbstractIntegrationTest {
                 "2026-01-15T10:00:00Z",
                 "2026-01-15T10:00:00Z"
         );
+        item.setSku("IP15-128-BLK");
+        item.setAvailableQuantity(4);
+        item.setIncomingQuantity(0);
+        item.setForecastQuantity(4);
+        item.setReorderPoint(5);
+        item.setMarginPct(new BigDecimal("9.09"));
+        return item;
     }
 
     private InventoryCatalogBrowseResponse catalogBrowseResponse() {

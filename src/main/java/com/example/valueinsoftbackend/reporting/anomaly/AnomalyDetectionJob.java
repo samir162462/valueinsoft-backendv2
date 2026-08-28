@@ -2,6 +2,7 @@ package com.example.valueinsoftbackend.reporting.anomaly;
 
 import com.example.valueinsoftbackend.DatabaseRequests.DbCompany;
 import com.example.valueinsoftbackend.Model.Company;
+import com.example.valueinsoftbackend.Service.operations.DatabaseQuietHoursPolicy;
 import com.example.valueinsoftbackend.fx.repository.FxSchedulerLockRepository;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -55,6 +56,7 @@ public class AnomalyDetectionJob implements SmartLifecycle {
     private final DbCompany dbCompany;
     private final AnomalyDetectionService detectionService;
     private final FxSchedulerLockRepository lockRepository;
+    private final DatabaseQuietHoursPolicy quietHoursPolicy;
 
     private final long intervalMs;
     private final int trailingDays;
@@ -68,12 +70,14 @@ public class AnomalyDetectionJob implements SmartLifecycle {
     public AnomalyDetectionJob(DbCompany dbCompany,
                                AnomalyDetectionService detectionService,
                                FxSchedulerLockRepository lockRepository,
+                               DatabaseQuietHoursPolicy quietHoursPolicy,
                                @Value("${vls.reporting.anomaly.interval-ms:86400000}") long intervalMs,
                                @Value("${vls.reporting.anomaly.trailing-days:3}") int trailingDays,
                                @Value("${vls.reporting.anomaly.zone:Africa/Cairo}") String zoneId) {
         this.dbCompany = dbCompany;
         this.detectionService = detectionService;
         this.lockRepository = lockRepository;
+        this.quietHoursPolicy = quietHoursPolicy;
         this.intervalMs = Math.max(600_000L, intervalMs);
         this.trailingDays = Math.max(1, trailingDays);
         this.zone = ZoneId.of(zoneId);
@@ -132,6 +136,9 @@ public class AnomalyDetectionJob implements SmartLifecycle {
     }
 
     void detectAllTenants() {
+        if (!quietHoursPolicy.tryAcquireBackgroundExecution(LOCK_NAME)) {
+            return;
+        }
         // Detection writes, and two instances writing the same rows would just
         // double the load on a database that is also serving checkout.
         if (!lockRepository.tryAcquire(LOCK_NAME, instanceId, Duration.ofHours(2))) {

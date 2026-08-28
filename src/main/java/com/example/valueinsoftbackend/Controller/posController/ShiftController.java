@@ -1,11 +1,13 @@
 package com.example.valueinsoftbackend.Controller.posController;
 
+import com.example.valueinsoftbackend.Config.EndpointOwnership;
 import com.example.valueinsoftbackend.Model.Order;
 import com.example.valueinsoftbackend.Model.Request.CashMovementRequest;
 import com.example.valueinsoftbackend.Model.Request.CloseShiftRequest;
 import com.example.valueinsoftbackend.Model.Request.CurrentShiftRequest;
 import com.example.valueinsoftbackend.Model.Request.OpenShiftRequest;
 import com.example.valueinsoftbackend.Model.Request.ShiftOrdersRequest;
+import com.example.valueinsoftbackend.Model.Response.ShiftPageResponse;
 import com.example.valueinsoftbackend.Model.Shift.Shift;
 import com.example.valueinsoftbackend.Model.Shift.ShiftPeriod;
 import com.example.valueinsoftbackend.Service.security.AuthorizationService;
@@ -180,9 +182,42 @@ public class ShiftController {
     }
 
     /**
-     * Returns all shifts for a branch.
+     * Returns one bounded, newest-first page of shifts for a branch.
+     */
+    @GetMapping("/v2/{companyId}/{branchId}/shifts")
+    @EndpointOwnership(
+            consumer = EndpointOwnership.Consumer.BRANCH_UI,
+            owner = "pos-shift-history",
+            capability = "pos.shift.read",
+            dataScope = EndpointOwnership.DataScope.COMPANY_BRANCH
+    )
+    ResponseEntity<ShiftPageResponse> getBranchShiftsPage(
+            @PathVariable @Positive int companyId,
+            @PathVariable @Positive int branchId,
+            @RequestParam(required = false) @Positive Integer beforeShiftId,
+            @RequestParam(required = false) @Positive Integer size,
+            @RequestParam(required = false) @Positive Integer shiftId,
+            Principal principal
+    ) {
+        authorizationService.assertAuthenticatedCapability(
+                principal.getName(), companyId, branchId, "pos.shift.read"
+        );
+        return ResponseEntity.ok(shiftService.getBranchShiftsPage(
+                companyId, branchId, beforeShiftId, size, shiftId));
+    }
+
+    /**
+     * Compatibility route capped at 200 rows. New consumers must use V2 paging.
      */
     @GetMapping("/{companyId}/{branchId}/shifts")
+    @Deprecated
+    @EndpointOwnership(
+            consumer = EndpointOwnership.Consumer.INTERNAL,
+            owner = "legacy-pos-shift-compatibility",
+            capability = "pos.shift.read",
+            dataScope = EndpointOwnership.DataScope.COMPANY_BRANCH,
+            lifecycle = EndpointOwnership.Lifecycle.DEPRECATED
+    )
     ResponseEntity<ArrayList<Shift>> getBranchShifts(
             @PathVariable @Positive int companyId,
             @PathVariable @Positive int branchId,
@@ -191,7 +226,12 @@ public class ShiftController {
         authorizationService.assertAuthenticatedCapability(
                 principal.getName(), companyId, branchId, "pos.shift.read"
         );
-        return ResponseEntity.ok(shiftService.getBranchShifts(companyId, branchId));
+        String successor = "/shiftPeriod/v2/" + companyId + "/" + branchId + "/shifts";
+        return ResponseEntity.ok()
+                .header("Deprecation", "true")
+                .header("Sunset", "Wed, 30 Sep 2026 23:59:59 GMT")
+                .header("Link", "<" + successor + ">; rel=\"successor-version\"")
+                .body(shiftService.getBranchShifts(companyId, branchId));
     }
 
     // ── legacy COMPATIBILITY ──────────────────────────

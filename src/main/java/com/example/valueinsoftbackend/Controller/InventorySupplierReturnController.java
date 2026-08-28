@@ -4,6 +4,8 @@ import com.example.valueinsoftbackend.Model.Request.Inventory.InventorySupplierR
 import com.example.valueinsoftbackend.Model.Response.Inventory.InventorySupplierReturnResponse;
 import com.example.valueinsoftbackend.Service.inventory.InventorySupplierReturnService;
 import com.example.valueinsoftbackend.Service.security.AuthorizationService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -17,7 +19,8 @@ import java.security.Principal;
 
 @RestController
 @Validated
-@RequestMapping("/api/inventory/supplier-returns")
+@RequestMapping({"/api/inventory/supplier-returns", "/api/v2/inventory/supplier-returns"})
+@Tag(name = "Inventory API v2", description = "Idempotent supplier return commands")
 public class InventorySupplierReturnController {
 
     private final InventorySupplierReturnService supplierReturnService;
@@ -30,6 +33,7 @@ public class InventorySupplierReturnController {
     }
 
     @PostMapping
+    @Operation(summary = "Return inventory to its supplier")
     public ResponseEntity<InventorySupplierReturnResponse> create(
             @Valid @RequestBody InventorySupplierReturnRequest request,
             Principal principal) {

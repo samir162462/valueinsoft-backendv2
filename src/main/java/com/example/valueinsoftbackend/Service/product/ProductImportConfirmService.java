@@ -3,6 +3,7 @@ package com.example.valueinsoftbackend.Service.product;
 import com.example.valueinsoftbackend.DatabaseRequests.DbPOS.DbPosProductCommandRepository;
 import com.example.valueinsoftbackend.DatabaseRequests.InventoryImport.ProductImportRepository;
 import com.example.valueinsoftbackend.ExceptionPack.ApiException;
+import com.example.valueinsoftbackend.Model.Configuration.BusinessPackageConfig;
 import com.example.valueinsoftbackend.Model.InventoryImport.ProductImportConfirmRequest;
 import com.example.valueinsoftbackend.Model.InventoryImport.ProductImportConfirmResponse;
 import com.example.valueinsoftbackend.Model.InventoryImport.ProductImportStagedRow;
@@ -13,6 +14,7 @@ import com.example.valueinsoftbackend.Model.Request.InventoryReceipt.ProductRece
 import com.example.valueinsoftbackend.Model.Request.InventoryReceipt.ProductReceiptOperationMode;
 import com.example.valueinsoftbackend.Model.Request.InventoryReceipt.ProductReceiptRequest;
 import com.example.valueinsoftbackend.Service.inventory.InventoryProductReceiptService;
+import com.example.valueinsoftbackend.Service.BusinessPackageCatalogService;
 import com.example.valueinsoftbackend.Service.security.AuthorizationService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -25,8 +27,10 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.sql.Timestamp;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -35,12 +39,17 @@ import java.util.Map;
 public class ProductImportConfirmService {
 
     private static final Logger log = LoggerFactory.getLogger(ProductImportConfirmService.class);
+    private static final int STANDARD_PAGE_SIZE = 500;
+    private static final int SERIALIZED_GROUP_PAGE_SIZE = 250;
+    private static final int MAX_SERIALIZED_GROUP_SIZE = 500;
+    private static final Duration STALE_IMPORT_RETRY_DELAY = Duration.ofMinutes(5);
 
     private final ProductImportRepository importRepository;
     private final DbPosProductCommandRepository productCommandRepository;
     private final AuthorizationService authorizationService;
     private final ProductImportAuditService auditService;
     private final InventoryProductReceiptService receiptService;
+    private final BusinessPackageCatalogService businessPackageCatalogService;
     private final TransactionTemplate transactionTemplate;
 
     public ProductImportConfirmService(ProductImportRepository importRepository,
@@ -48,12 +57,14 @@ public class ProductImportConfirmService {
                                        AuthorizationService authorizationService,
                                        ProductImportAuditService auditService,
                                        InventoryProductReceiptService receiptService,
+                                       BusinessPackageCatalogService businessPackageCatalogService,
                                        PlatformTransactionManager transactionManager) {
         this.importRepository = importRepository;
         this.productCommandRepository = productCommandRepository;
         this.authorizationService = authorizationService;
         this.auditService = auditService;
         this.receiptService = receiptService;
+        this.businessPackageCatalogService = businessPackageCatalogService;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
     }
 
@@ -70,11 +81,30 @@ public class ProductImportConfirmService {
             if (snapshot.branchId() != branchId) {
                 throw new ApiException(HttpStatus.BAD_REQUEST, "IMPORT_BATCH_BRANCH_MISMATCH", "Import batch does not belong to the selected branch");
             }
-            if (!List.of("VALIDATED", "VALIDATED_WITH_ERRORS").contains(snapshot.status())) {
+            boolean resumableImport = "IMPORTING".equals(snapshot.status())
+                    && snapshot.confirmedAt() != null
+                    && snapshot.confirmedAt().plus(STALE_IMPORT_RETRY_DELAY).isBefore(Instant.now());
+            if (!List.of("VALIDATED", "VALIDATED_WITH_ERRORS").contains(snapshot.status()) && !resumableImport) {
+                if ("IMPORTING".equals(snapshot.status())) {
+                    throw new ApiException(HttpStatus.CONFLICT, "IMPORT_BATCH_IN_PROGRESS",
+                            "Import confirmation is already running; retry after five minutes only if it was interrupted");
+                }
                 throw new ApiException(HttpStatus.CONFLICT, "IMPORT_BATCH_NOT_READY", "Import batch must be validated before confirmation");
             }
+            if (resumableImport && snapshot.confirmPaymentOption() != null
+                    && (!snapshot.confirmPaymentOption().equals(payment.option())
+                    || !java.util.Objects.equals(snapshot.confirmPaymentMethod(), payment.method()))) {
+                throw new ApiException(HttpStatus.CONFLICT, "IMPORT_CONFIRM_SETTINGS_MISMATCH",
+                        "Retry confirmation must use the original payment settings");
+            }
             assertModeCapability(principalName, companyId, branchId, snapshot.mode());
-            importRepository.markBatchImporting(companyId, batchId, principalName);
+            int largestSerializedGroup = importRepository.maxEligibleSerializedGroupSize(companyId, batchId);
+            if (largestSerializedGroup > MAX_SERIALIZED_GROUP_SIZE) {
+                throw new ApiException(HttpStatus.BAD_REQUEST, "IMPORT_SERIALIZED_GROUP_TOO_LARGE",
+                        "A serialized product group exceeds the 500-unit confirmation limit");
+            }
+            importRepository.markBatchImporting(
+                    companyId, batchId, principalName, payment.option(), payment.method());
             auditService.logEvent(
                     companyId,
                     branchId,
@@ -82,109 +112,113 @@ public class ProductImportConfirmService {
                     "PRODUCT_IMPORT_CONFIRM_STARTED",
                     "Product import confirmation started",
                     principalName,
-                    Map.of("mode", snapshot.mode()));
+                    Map.of("mode", snapshot.mode(), "resumed", resumableImport));
             return snapshot;
         });
 
-        List<ProductImportStagedRow> eligibleRows = importRepository.eligibleRowsForImport(companyId, batchId);
-        int skippedRows = importRepository.countIneligibleRows(companyId, batchId);
+        ProductImportRepository.ImportProgressSnapshot initialProgress =
+                importRepository.importProgressSnapshot(companyId, batchId);
+        int eligibleRows = initialProgress.eligibleRows();
+        int skippedRows = initialProgress.skippedRows();
         Map<String, Integer> supplierIds = importRepository.supplierIdsByName(companyId, branchId);
+        ImportDefaults importDefaults = resolveImportDefaults(companyId);
 
-        // Serialized (IMEI / SERIAL) rows with INSERT/RECEIVE actions are grouped
-        // by product and received through the same pipeline the single Add
-        // Product flow uses (units + stock + ledger + supplier + finance).
-        List<ProductImportStagedRow> standardRows = new ArrayList<>();
-        Map<String, List<ProductImportStagedRow>> serializedGroups = new LinkedHashMap<>();
-        for (ProductImportStagedRow row : eligibleRows) {
-            String tracking = row.data().getOrDefault("_tracking_type", "");
-            boolean serialized = "IMEI".equals(tracking) || "SERIAL".equals(tracking);
-            if (serialized && ("INSERT".equals(row.action()) || "RECEIVE".equals(row.action()))) {
-                String groupKey = row.data().getOrDefault("_group_key", "");
-                if (groupKey.isBlank()) {
-                    groupKey = "ROW:" + row.rowId();
-                }
-                serializedGroups.computeIfAbsent(groupKey, key -> new ArrayList<>()).add(row);
-            } else {
-                standardRows.add(row);
-            }
-        }
-
-        int insertedRows = 0;
-        int updatedRows = 0;
-        int failedRows = 0;
+        int insertedRows = initialProgress.insertedRows();
+        int updatedRows = initialProgress.updatedRows();
+        int failedRows = initialProgress.failedRows();
         int receivedUnits = 0;
         int serializedProductsCreated = 0;
         int serializedProductsReceived = 0;
-        for (ProductImportStagedRow row : standardRows) {
-            try {
-                if ("UPDATE".equals(row.action())) {
-                    Long productId = transactionTemplate.execute(status -> {
-                        if (row.existingProductId() == null || row.existingProductId() <= 0) {
-                            throw new ApiException(HttpStatus.BAD_REQUEST, "IMPORT_UPDATE_PRODUCT_REQUIRED", "Update row has no matched product id");
-                        }
-                        Product product = toProduct(row.data(), supplierIds);
-                        product.setProductId(row.existingProductId().intValue());
-                        productCommandRepository.updateProductMetadata(product, String.valueOf(branchId), companyId);
-                        importRepository.markRowUpdated(companyId, row.rowId(), row.existingProductId());
-                        return row.existingProductId();
-                    });
-                    if (productId != null && productId > 0) {
-                        updatedRows++;
-                    }
-                } else {
-                    Long productId = transactionTemplate.execute(status -> {
-                        long createdProductId = productCommandRepository.addProduct(
-                                toProduct(row.data(), supplierIds),
-                                String.valueOf(branchId),
-                                companyId);
-                        importRepository.markRowImported(companyId, row.rowId(), createdProductId);
-                        return createdProductId;
-                    });
-                    if (productId != null && productId > 0) {
-                        insertedRows++;
-                    }
-                }
-            } catch (Exception ex) {
-                failedRows++;
-                importRepository.markRowImportFailed(
-                        companyId,
-                        branchId,
-                        batchId,
-                        row.rowId(),
-                        row.rowNumber(),
-                        "IMPORT_ROW_FAILED",
-                        safeMessage(ex));
+        int afterStandardRowNumber = 0;
+        while (true) {
+            List<ProductImportStagedRow> page = importRepository.eligibleStandardRowsAfter(
+                    companyId, batchId, afterStandardRowNumber, STANDARD_PAGE_SIZE);
+            if (page.isEmpty()) {
+                break;
             }
+            for (ProductImportStagedRow row : page) {
+                try {
+                    if ("UPDATE".equals(row.action())) {
+                        Long productId = transactionTemplate.execute(status -> {
+                            if (row.existingProductId() == null || row.existingProductId() <= 0) {
+                                throw new ApiException(HttpStatus.BAD_REQUEST, "IMPORT_UPDATE_PRODUCT_REQUIRED", "Update row has no matched product id");
+                            }
+                            Product product = toProduct(row.data(), supplierIds, importDefaults);
+                            product.setProductId(row.existingProductId().intValue());
+                            productCommandRepository.updateProductMetadata(product, String.valueOf(branchId), companyId);
+                            importRepository.markRowUpdated(companyId, row.rowId(), row.existingProductId());
+                            return row.existingProductId();
+                        });
+                        if (productId != null && productId > 0) {
+                            updatedRows++;
+                        }
+                    } else {
+                        Long productId = transactionTemplate.execute(status -> {
+                            long createdProductId = productCommandRepository.addProduct(
+                                    toProduct(row.data(), supplierIds, importDefaults),
+                                    String.valueOf(branchId),
+                                    companyId);
+                            importRepository.markRowImported(companyId, row.rowId(), createdProductId);
+                            return createdProductId;
+                        });
+                        if (productId != null && productId > 0) {
+                            insertedRows++;
+                        }
+                    }
+                } catch (Exception ex) {
+                    failedRows++;
+                    String message = safeMessage(ex);
+                    transactionTemplate.executeWithoutResult(status -> importRepository.markRowImportFailed(
+                            companyId, branchId, batchId, row.rowId(), row.rowNumber(),
+                            "IMPORT_ROW_FAILED", message));
+                }
+            }
+            afterStandardRowNumber = page.getLast().rowNumber();
         }
 
-        for (Map.Entry<String, List<ProductImportStagedRow>> entry : serializedGroups.entrySet()) {
-            List<ProductImportStagedRow> group = entry.getValue();
-            try {
-                SerializedGroupResult result = importSerializedGroup(
-                        principalName, companyId, branchId, batchId, entry.getKey(), group, supplierIds, payment);
-                insertedRows += group.size();
-                receivedUnits += group.size();
-                if (result.productCreated()) {
-                    serializedProductsCreated++;
-                } else {
-                    serializedProductsReceived++;
+        int afterSerializedRowNumber = 0;
+        while (true) {
+            List<ProductImportRepository.SerializedGroupCursor> groups =
+                    importRepository.eligibleSerializedGroupsAfterRowNumber(
+                            companyId, batchId, afterSerializedRowNumber, SERIALIZED_GROUP_PAGE_SIZE);
+            if (groups.isEmpty()) {
+                break;
+            }
+            for (ProductImportRepository.SerializedGroupCursor groupCursor : groups) {
+                List<ProductImportStagedRow> group = importRepository.eligibleSerializedRowsByGroup(
+                        companyId, batchId, groupCursor.groupKey(), MAX_SERIALIZED_GROUP_SIZE + 1);
+                if (group.size() > MAX_SERIALIZED_GROUP_SIZE) {
+                    throw new ApiException(HttpStatus.BAD_REQUEST, "IMPORT_SERIALIZED_GROUP_TOO_LARGE",
+                            "A serialized product group exceeds the 500-unit confirmation limit");
                 }
-                for (ProductImportStagedRow row : group) {
-                    importRepository.markRowImported(companyId, row.rowId(), result.productId());
+                try {
+                    SerializedGroupResult result = importSerializedGroup(
+                            principalName, companyId, branchId, batchId, groupCursor.groupKey(),
+                            group, supplierIds, payment, importDefaults);
+                    insertedRows += group.size();
+                    receivedUnits += group.size();
+                    if (result.productCreated()) {
+                        serializedProductsCreated++;
+                    } else {
+                        serializedProductsReceived++;
+                    }
+                    transactionTemplate.executeWithoutResult(status -> {
+                        for (ProductImportStagedRow row : group) {
+                            importRepository.markRowImported(companyId, row.rowId(), result.productId());
+                        }
+                    });
+                } catch (Exception ex) {
+                    failedRows += group.size();
+                    String message = safeMessage(ex);
+                    transactionTemplate.executeWithoutResult(status -> {
+                        for (ProductImportStagedRow row : group) {
+                            importRepository.markRowImportFailed(
+                                    companyId, branchId, batchId, row.rowId(), row.rowNumber(),
+                                    "IMPORT_GROUP_FAILED", message);
+                        }
+                    });
                 }
-            } catch (Exception ex) {
-                failedRows += group.size();
-                String message = safeMessage(ex);
-                for (ProductImportStagedRow row : group) {
-                    importRepository.markRowImportFailed(
-                            companyId,
-                            branchId,
-                            batchId,
-                            row.rowId(),
-                            row.rowNumber(),
-                            "IMPORT_GROUP_FAILED",
-                            message);
-                }
+                afterSerializedRowNumber = groupCursor.firstRowNumber();
             }
         }
 
@@ -222,7 +256,7 @@ public class ProductImportConfirmService {
                 principalName,
                 Map.of(
                         "mode", batch.mode(),
-                        "eligibleRows", eligibleRows.size(),
+                        "eligibleRows", eligibleRows,
                         "insertedRows", insertedRows,
                         "updatedRows", updatedRows,
                         "skippedRows", skippedRows,
@@ -234,7 +268,7 @@ public class ProductImportConfirmService {
                 companyId,
                 branchId,
                 batchId,
-                eligibleRows.size(),
+                eligibleRows,
                 insertedRows,
                 updatedRows,
                 skippedRows,
@@ -244,7 +278,7 @@ public class ProductImportConfirmService {
         return new ProductImportConfirmResponse(
                 batchId,
                 finalStatus,
-                eligibleRows.size(),
+                eligibleRows,
                 insertedRows,
                 updatedRows,
                 skippedRows,
@@ -268,7 +302,8 @@ public class ProductImportConfirmService {
                                                         String groupKey,
                                                         List<ProductImportStagedRow> group,
                                                         Map<String, Integer> supplierIds,
-                                                        PaymentSettings payment) {
+                                                        PaymentSettings payment,
+                                                        ImportDefaults importDefaults) {
         ProductImportStagedRow first = group.get(0);
         Map<String, String> data = first.data();
 
@@ -296,7 +331,7 @@ public class ProductImportConfirmService {
         }
         if (productId == null) {
             productId = transactionTemplate.execute(status ->
-                    productCommandRepository.addProduct(toProduct(data, supplierIds), String.valueOf(branchId), companyId));
+                    productCommandRepository.addProduct(toProduct(data, supplierIds, importDefaults), String.valueOf(branchId), companyId));
             productCreated = true;
         }
         if (productId == null || productId <= 0) {
@@ -399,7 +434,21 @@ public class ProductImportConfirmService {
     private record SerializedGroupResult(long productId, boolean productCreated) {
     }
 
-    private Product toProduct(Map<String, String> data, Map<String, Integer> supplierIds) {
+    private record ImportDefaults(String businessLineKey, String templateKey) {
+    }
+
+    private ImportDefaults resolveImportDefaults(int companyId) {
+        BusinessPackageConfig businessPackage = businessPackageCatalogService.getAssignedBusinessPackageForTenant(companyId);
+        String businessLineKey = defaultValue(businessPackage.getBusinessLineKey(), "MOBILE");
+        return new ImportDefaults(
+                businessLineKey,
+                "AUTO".equals(businessLineKey) ? "auto_part" : "mobile_device"
+        );
+    }
+
+    private Product toProduct(Map<String, String> data,
+                              Map<String, Integer> supplierIds,
+                              ImportDefaults importDefaults) {
         Product product = new Product();
         product.setProductName(required(data, "product_name"));
         product.setSerial(required(data, "barcode"));
@@ -414,8 +463,8 @@ public class ProductImportConfirmService {
         product.setDesc(blankToNull(data.get("description")));
         product.setImage(blankToNull(data.get("image_url")));
         product.setPState(normalizeProductState(data.get("product_state")));
-        product.setBusinessLineKey(defaultValue(data.get("business_line_key"), "MOBILE"));
-        product.setTemplateKey(defaultValue(data.get("template_key"), "mobile_device"));
+        product.setBusinessLineKey(defaultValue(data.get("business_line_key"), importDefaults.businessLineKey()));
+        product.setTemplateKey(defaultValue(data.get("template_key"), importDefaults.templateKey()));
         product.setPricingPolicyCode(defaultValue(data.get("pricing_policy_code"), "FIXED_RETAIL"));
         product.setSupplierId(resolveSupplierId(data, supplierIds));
         product.setOnlineImageUrl(blankToNull(data.get("image_url")));
@@ -526,12 +575,21 @@ public class ProductImportConfirmService {
         }
     }
 
-    private record BatchSnapshot(long branchId, String mode, String status) {
+    private record BatchSnapshot(long branchId, String mode, String status,
+                                 String confirmedBy, Instant confirmedAt,
+                                 String confirmPaymentOption, String confirmPaymentMethod) {
         static BatchSnapshot from(Map<String, Object> row) {
+            Object confirmedAt = row.get("confirmed_at");
             return new BatchSnapshot(
                     ((Number) row.get("branch_id")).longValue(),
                     String.valueOf(row.get("mode")),
-                    String.valueOf(row.get("status"))
+                    String.valueOf(row.get("status")),
+                    row.get("confirmed_by") == null ? null : String.valueOf(row.get("confirmed_by")),
+                    confirmedAt instanceof Timestamp timestamp ? timestamp.toInstant() : null,
+                    row.get("confirm_payment_option") == null
+                            ? null : String.valueOf(row.get("confirm_payment_option")),
+                    row.get("confirm_payment_method") == null
+                            ? null : String.valueOf(row.get("confirm_payment_method"))
             );
         }
     }

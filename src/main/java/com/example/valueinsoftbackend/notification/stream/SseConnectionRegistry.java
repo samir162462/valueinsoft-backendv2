@@ -108,7 +108,15 @@ public class SseConnectionRegistry {
         }
         List<Connection> sessionConnections =
                 bySession.get(sessionKey(connection.companyId(), connection.sessionId()));
-        if (sessionConnections != null) sessionConnections.remove(connection);
+        if (sessionConnections != null) {
+            String sessionKey = sessionKey(connection.companyId(), connection.sessionId());
+            synchronized (sessionConnections) {
+                sessionConnections.remove(connection);
+                if (sessionConnections.isEmpty()) {
+                    bySession.remove(sessionKey, sessionConnections);
+                }
+            }
+        }
     }
 
     public List<Connection> connectionsFor(long companyId, int userId) {
@@ -166,6 +174,10 @@ public class SseConnectionRegistry {
 
     public int liveConnections() {
         return total.get();
+    }
+
+    int trackedSessions() {
+        return bySession.size();
     }
 
     /**

@@ -3,6 +3,7 @@ package com.example.valueinsoftbackend.Service.hr;
 import com.example.valueinsoftbackend.DatabaseRequests.DbCompany;
 import com.example.valueinsoftbackend.Model.Company;
 import com.example.valueinsoftbackend.Service.HRService;
+import com.example.valueinsoftbackend.Service.operations.DatabaseQuietHoursPolicy;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -44,6 +45,7 @@ public class AttendanceAutoCloseJob implements SmartLifecycle {
 
     private final DbCompany dbCompany;
     private final HRService hrService;
+    private final DatabaseQuietHoursPolicy quietHoursPolicy;
     private final long intervalMs;
 
     private final AtomicBoolean running = new AtomicBoolean(false);
@@ -52,9 +54,11 @@ public class AttendanceAutoCloseJob implements SmartLifecycle {
 
     public AttendanceAutoCloseJob(DbCompany dbCompany,
                                   HRService hrService,
+                                  DatabaseQuietHoursPolicy quietHoursPolicy,
                                   @Value("${hr.attendance.auto-close.interval-ms:900000}") long intervalMs) {
         this.dbCompany = dbCompany;
         this.hrService = hrService;
+        this.quietHoursPolicy = quietHoursPolicy;
         this.intervalMs = intervalMs;
     }
 
@@ -105,6 +109,9 @@ public class AttendanceAutoCloseJob implements SmartLifecycle {
     }
 
     void sweepAllTenants() {
+        if (!quietHoursPolicy.tryAcquireBackgroundExecution("attendance-auto-close")) {
+            return;
+        }
         List<Company> companies;
         try {
             companies = dbCompany.getAllCompanies();

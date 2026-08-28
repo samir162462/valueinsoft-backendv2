@@ -18,6 +18,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.Objects;
+import java.util.function.Consumer;
 
 @Service
 public class ProductImportCsvParserService {
@@ -35,26 +37,30 @@ public class ProductImportCsvParserService {
     }
 
     public List<ParsedProductImportRow> parse(MultipartFile file) {
+        List<ParsedProductImportRow> rows = new ArrayList<>();
+        parseInChunks(file, 500, rows::addAll);
+        return rows;
+    }
+
+    /**
+     * Performs a complete bounded preflight pass before delivering any rows,
+     * then reopens the multipart stream and emits immutable chunks. This keeps
+     * malformed/over-limit files from producing partial callback side effects.
+     */
+    public int parseInChunks(MultipartFile file, int requestedChunkSize,
+                             Consumer<List<ParsedProductImportRow>> chunkConsumer) {
         validateFile(file);
+        Objects.requireNonNull(chunkConsumer, "chunkConsumer");
+        int chunkSize = Math.min(Math.max(1, requestedChunkSize), 500);
+
+        CsvStructure structure = inspect(file);
+        if (structure.totalRows() == 0) {
+            return 0;
+        }
 
         try (BufferedReader reader = new BufferedReader(new InputStreamReader(file.getInputStream(), StandardCharsets.UTF_8))) {
-            String headerLine = reader.readLine();
-            if (headerLine == null || headerLine.isBlank()) {
-                throw new ApiException(HttpStatus.BAD_REQUEST, "CSV_EMPTY", "CSV file is empty");
-            }
-            headerLine = stripUtf8Bom(headerLine);
-
-            if (isExcelSeparatorHint(headerLine)) {
-                headerLine = reader.readLine();
-                if (headerLine == null || headerLine.isBlank()) {
-                    throw new ApiException(HttpStatus.BAD_REQUEST, "CSV_EMPTY", "CSV file is empty");
-                }
-            }
-
-            List<String> headers = parseLine(headerLine, 1);
-            validateHeaders(headers);
-
-            List<ParsedProductImportRow> rows = new ArrayList<>();
+            List<String> headers = readHeaders(reader);
+            List<ParsedProductImportRow> chunk = new ArrayList<>(chunkSize);
             String line;
             int rowNumber = 1;
             while ((line = reader.readLine()) != null) {
@@ -62,20 +68,65 @@ public class ProductImportCsvParserService {
                 if (line.isBlank()) {
                     continue;
                 }
-                if (rows.size() >= maxRows) {
-                    throw new ApiException(HttpStatus.BAD_REQUEST, "CSV_ROW_LIMIT_EXCEEDED", "CSV row limit exceeded: " + maxRows);
-                }
                 List<String> values = parseLine(line, rowNumber);
                 Map<String, String> row = new LinkedHashMap<>();
                 for (int i = 0; i < headers.size(); i++) {
                     row.put(headers.get(i), i < values.size() ? values.get(i).trim() : "");
                 }
-                rows.add(new ParsedProductImportRow(rowNumber, row));
+                chunk.add(new ParsedProductImportRow(rowNumber, row));
+                if (chunk.size() == chunkSize) {
+                    chunkConsumer.accept(List.copyOf(chunk));
+                    chunk.clear();
+                }
             }
-            return rows;
+            if (!chunk.isEmpty()) {
+                chunkConsumer.accept(List.copyOf(chunk));
+            }
+            return structure.totalRows();
         } catch (IOException ex) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "CSV_READ_FAILED", "Unable to read CSV file");
         }
+    }
+
+    private CsvStructure inspect(MultipartFile file) {
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(file.getInputStream(), StandardCharsets.UTF_8))) {
+            List<String> headers = readHeaders(reader);
+            String line;
+            int rowNumber = 1;
+            int totalRows = 0;
+            while ((line = reader.readLine()) != null) {
+                rowNumber++;
+                if (line.isBlank()) {
+                    continue;
+                }
+                if (totalRows >= maxRows) {
+                    throw new ApiException(HttpStatus.BAD_REQUEST, "CSV_ROW_LIMIT_EXCEEDED",
+                            "CSV row limit exceeded: " + maxRows);
+                }
+                parseLine(line, rowNumber);
+                totalRows++;
+            }
+            return new CsvStructure(headers, totalRows);
+        } catch (IOException ex) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "CSV_READ_FAILED", "Unable to read CSV file");
+        }
+    }
+
+    private List<String> readHeaders(BufferedReader reader) throws IOException {
+        String headerLine = reader.readLine();
+        if (headerLine == null || headerLine.isBlank()) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "CSV_EMPTY", "CSV file is empty");
+        }
+        headerLine = stripUtf8Bom(headerLine);
+        if (isExcelSeparatorHint(headerLine)) {
+            headerLine = reader.readLine();
+            if (headerLine == null || headerLine.isBlank()) {
+                throw new ApiException(HttpStatus.BAD_REQUEST, "CSV_EMPTY", "CSV file is empty");
+            }
+        }
+        List<String> headers = parseLine(headerLine, 1);
+        validateHeaders(headers);
+        return headers;
     }
 
     private boolean isExcelSeparatorHint(String line) {
@@ -144,5 +195,8 @@ public class ProductImportCsvParserService {
 
         values.add(current.toString());
         return values;
+    }
+
+    private record CsvStructure(List<String> headers, int totalRows) {
     }
 }
