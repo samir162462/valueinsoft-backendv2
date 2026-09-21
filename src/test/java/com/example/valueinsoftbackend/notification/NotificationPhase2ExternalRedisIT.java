@@ -34,6 +34,7 @@ import static org.mockito.Mockito.when;
  * {@code VLS_NOTIFICATION_REDIS_HOST=127.0.0.1 VLS_NOTIFICATION_REDIS_PORT=6387
  * mvn -Dtest=NotificationPhase2ExternalRedisIT test}.
  */
+@org.junit.jupiter.api.Tag("external-services")
 @EnabledIfEnvironmentVariable(named = "VLS_NOTIFICATION_REDIS_HOST", matches = ".+")
 class NotificationPhase2ExternalRedisIT {
     private LettuceConnectionFactory connectionFactory;

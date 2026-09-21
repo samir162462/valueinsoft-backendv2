@@ -43,29 +43,21 @@ public class MyUserDetailsServices implements UserDetailsService, UserDetailsPas
     @Override
     public UserDetails loadUserByUsername(String userName) throws UsernameNotFoundException {
         String resolvedUserName = extractBaseUserName(userName);
-        User user = dbUsers.getUser(resolvedUserName);
+        User user = dbUsers.getUserForAuthentication(resolvedUserName);
 
         if (user == null) {
             throw new UsernameNotFoundException("User not found: " + resolvedUserName);
         }
 
         log.debug("Loaded user {}", resolvedUserName);
-        return new org.springframework.security.core.userdetails.User(
-                user.getUserName() + " : " + user.getRole(),
-                user.getUserPassword(),
-                getAuthorities(user)
-        );
+        return new AccountUserDetails(user, getAuthorities(user));
     }
 
     @Override
     public UserDetails updatePassword(UserDetails user, String newPassword) {
         String resolvedUserName = extractBaseUserName(user.getUsername());
-        dbUsers.upgradeStoredPassword(resolvedUserName, newPassword);
-        return new org.springframework.security.core.userdetails.User(
-                user.getUsername(),
-                newPassword,
-                user.getAuthorities()
-        );
+        dbUsers.upgradeStoredPassword(resolvedUserName, user.getPassword(), ((AccountUserDetails) user).getCredentialVersion(), newPassword);
+        return new AccountUserDetails((AccountUserDetails) user, newPassword);
     }
 
     public boolean isPasswordResetRequired(String userName) {

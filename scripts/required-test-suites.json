@@ -1,0 +1,21 @@
+{
+  "postgres": [
+    "com.example.valueinsoftbackend.whatsapp.service.WhatsAppSettingsRotationPostgresTest",
+    "com.example.valueinsoftbackend.ai.sql.AiSqlReportPostgresTest",
+    "com.example.valueinsoftbackend.migration.FlywayMigrationSmokeTest",
+    "com.example.valueinsoftbackend.migration.InventoryDocumentPhase5MigrationIT",
+    "com.example.valueinsoftbackend.migration.NotificationPhase1MigrationIT",
+    "com.example.valueinsoftbackend.migration.OpenItemsMigrationIT",
+    "com.example.valueinsoftbackend.migration.ReportingSemanticLayerMigrationIT",
+    "com.example.valueinsoftbackend.pos.PosReceiptNumberingIntegrationTest",
+    "com.example.valueinsoftbackend.reporting.ReportDefinitionExecutionIT",
+    "com.example.valueinsoftbackend.security.PublicRegistrationPostgresTest"
+  ],
+  "external-services": [
+    "com.example.valueinsoftbackend.customerbehavior.repository.CustomerBehaviorRepositoryPostgresEquivalenceTest",
+    "com.example.valueinsoftbackend.notification.NotificationPhase2ExternalPostgresIT",
+    "com.example.valueinsoftbackend.notification.NotificationPhase3ExternalPostgresIT",
+    "com.example.valueinsoftbackend.notification.NotificationPhase2ExternalRedisIT",
+    "com.example.valueinsoftbackend.migration.FlywayLocalPostgresSmokeTest"
+  ]
+}

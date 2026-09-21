@@ -1,5 +1,6 @@
 package com.example.valueinsoftbackend.Controller;
 
+import com.example.valueinsoftbackend.Config.EndpointOwnership;
 import com.example.valueinsoftbackend.DatabaseRequests.DbApOpenItem;
 import com.example.valueinsoftbackend.ExceptionPack.ApiException;
 import com.example.valueinsoftbackend.Model.OpenItems.OpenItemsReadModels;
@@ -21,6 +22,12 @@ import java.time.LocalDate;
 @RestController
 @Validated
 @RequestMapping("/suppliers")
+@EndpointOwnership(
+        consumer = EndpointOwnership.Consumer.BRANCH_UI,
+        owner = "supplier-open-items",
+        capability = "suppliers.openitems.view",
+        dataScope = EndpointOwnership.DataScope.COMPANY_BRANCH
+)
 public class SupplierOpenItemsController {
 
     private final DbApOpenItem dbApOpenItem;

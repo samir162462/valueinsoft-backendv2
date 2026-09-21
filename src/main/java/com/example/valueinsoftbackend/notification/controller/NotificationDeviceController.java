@@ -1,5 +1,6 @@
 package com.example.valueinsoftbackend.notification.controller;
 
+import com.example.valueinsoftbackend.Config.EndpointOwnership;
 import com.example.valueinsoftbackend.Service.security.AuthorizationService;
 import com.example.valueinsoftbackend.notification.control.NotificationComponent;
 import com.example.valueinsoftbackend.notification.control.NotificationControlGate;
@@ -24,6 +25,12 @@ import java.time.OffsetDateTime;
 
 @RestController
 @RequestMapping("/api/v1/notifications/devices")
+@EndpointOwnership(
+        consumer = EndpointOwnership.Consumer.INTERNAL,
+        owner = "notification-device-runtime",
+        capability = "notification.device.manage.self",
+        dataScope = EndpointOwnership.DataScope.COMPANY_BRANCH
+)
 public class NotificationDeviceController {
     private static final String CAPABILITY = "notification.device.manage.self";
 

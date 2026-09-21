@@ -110,6 +110,15 @@ public class FixAreaService {
         return slot;
     }
 
+    public List<SlotsFixArea> searchFixSlots(int companyId, int branchId, String query) {
+        TenantSqlIdentifiers.requirePositive(companyId, "companyId");
+        TenantSqlIdentifiers.requirePositive(branchId, "branchId");
+        if (query == null || query.isBlank()) {
+            return List.of();
+        }
+        return dbSlotsFixArea.searchFixAreaSlots(companyId, branchId, query);
+    }
+
     public List<SlotsFixArea> searchFixSlots(int companyId, String query) {
         TenantSqlIdentifiers.requirePositive(companyId, "companyId");
         if (query == null || query.isBlank()) {

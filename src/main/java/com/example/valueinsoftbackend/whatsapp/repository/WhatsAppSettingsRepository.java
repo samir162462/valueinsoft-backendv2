@@ -45,6 +45,15 @@ public class WhatsAppSettingsRepository {
         }
     }
 
+    /** Existing credential state must be locked for the duration of an authorized settings save. */
+    public WhatsAppSettings findByCompanyIdForUpdate(long companyId) {
+        try {
+            return jdbcTemplate.queryForObject("SELECT * FROM public.whatsapp_settings WHERE company_id = ? FOR UPDATE", rowMapper, companyId);
+        } catch (EmptyResultDataAccessException exception) {
+            return null;
+        }
+    }
+
     public void upsert(WhatsAppSettings settings) {
         String sql = "INSERT INTO public.whatsapp_settings (company_id, enabled, phone_number_id, business_account_id, access_token_encrypted, default_country_code, graph_api_version) " +
                      "VALUES (?, ?, ?, ?, ?, ?, ?) " +

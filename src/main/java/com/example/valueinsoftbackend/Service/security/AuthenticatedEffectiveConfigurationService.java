@@ -137,7 +137,7 @@ public class AuthenticatedEffectiveConfigurationService {
             throw new ApiException(HttpStatus.FORBIDDEN, "BRANCH_ACCESS_DENIED", "Branch does not belong to the resolved tenant");
         }
 
-        return new ResolvedTenantContext(company.getCompanyId(), activeBranchId);
+        return new ResolvedTenantContext(company.getCompanyId(), activeBranchId, company.getOwnerId() == user.getUserId());
     }
 
     /**
@@ -209,13 +209,24 @@ public class AuthenticatedEffectiveConfigurationService {
         return value == null ? "" : value.trim();
     }
 
+    /** Checks persisted ownership only after validating tenant and branch membership. */
+    public boolean isAuthenticatedCompanyOwner(String authenticatedName, Integer tenantId, Integer branchId) {
+        return resolveTenantContextForAuthenticatedUser(authenticatedName, tenantId, branchId).isCompanyOwner();
+    }
+
     public static class ResolvedTenantContext {
         private final int tenantId;
         private final Integer activeBranchId;
+        private final boolean companyOwner;
 
-        private ResolvedTenantContext(int tenantId, Integer activeBranchId) {
+        private ResolvedTenantContext(int tenantId, Integer activeBranchId, boolean companyOwner) {
             this.tenantId = tenantId;
             this.activeBranchId = activeBranchId;
+            this.companyOwner = companyOwner;
+        }
+
+        public boolean isCompanyOwner() {
+            return companyOwner;
         }
 
         public int getTenantId() {

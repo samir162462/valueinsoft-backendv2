@@ -20,7 +20,7 @@ public class AiProperties {
     private boolean ragEnabled = false;
     private boolean toolsEnabled = true;
     private boolean writeActionsEnabled = false;
-    private boolean sqlAgentEnabled = true;
+    private final SqlAgentProperties sqlAgent = new SqlAgentProperties();
     private int sqlQueryTimeoutSeconds = 5;
     private int sqlMaxRows = 100;
     private int maxResultRows = 50;
@@ -167,12 +167,13 @@ public class AiProperties {
         this.writeActionsEnabled = writeActionsEnabled;
     }
 
-    public boolean isSqlAgentEnabled() {
-        return sqlAgentEnabled;
-    }
+    public boolean isSqlAgentEnabled() { return sqlAgent.isEnabled(); }
+    public SqlAgentProperties getSqlAgent() { return sqlAgent; }
 
-    public void setSqlAgentEnabled(boolean sqlAgentEnabled) {
-        this.sqlAgentEnabled = sqlAgentEnabled;
+    public static class SqlAgentProperties {
+        private boolean enabled;
+        public boolean isEnabled() { return enabled; }
+        public void setEnabled(boolean enabled) { this.enabled = enabled; }
     }
 
     public int getSqlQueryTimeoutSeconds() {

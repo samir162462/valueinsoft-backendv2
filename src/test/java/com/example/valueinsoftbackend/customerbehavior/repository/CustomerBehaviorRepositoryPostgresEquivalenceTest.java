@@ -17,20 +17,26 @@ import java.util.concurrent.ThreadLocalRandom;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-@Tag("postgres")
+
+@Tag("external-services")
 @EnabledIfSystemProperty(named = "vls.local.postgres.url", matches = ".+")
 class CustomerBehaviorRepositoryPostgresEquivalenceTest {
 
     @Test
     void sqlSearchMatchesLegacySegmentSortSearchCountAndPagingSemantics() {
+        String databaseUrl = System.getProperty("vls.local.postgres.url", "");
+        if (!databaseUrl.matches("jdbc:postgresql://[^/]+/notif_[A-Za-z0-9_-]+(?:\\?.*)?$")) {
+            throw new IllegalStateException("Test database name must start with notif_; application databases are refused");
+        }
         DriverManagerDataSource dataSource = new DriverManagerDataSource(
                 System.getProperty("vls.local.postgres.url"),
                 System.getProperty("vls.local.postgres.user", "postgres"),
                 System.getProperty("vls.local.postgres.password", ""));
+        org.flywaydb.core.Flyway.configure().dataSource(dataSource)
+                .locations("classpath:db/migration").load().migrate();
         JdbcTemplate jdbc = new JdbcTemplate(dataSource);
-        assumeTrue(Boolean.TRUE.equals(jdbc.queryForObject(
+        assertTrue(Boolean.TRUE.equals(jdbc.queryForObject(
                 "SELECT to_regclass('public.\"Branch\"') IS NOT NULL", Boolean.class)),
                 "The disposable PostgreSQL target must have the application public schema");
 

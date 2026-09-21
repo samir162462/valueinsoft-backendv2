@@ -44,8 +44,9 @@ public class AuthenticateController {
         // P1-5: block brute-force / credential-stuffing before attempting authentication.
         loginAttemptService.assertNotLocked(authenticationRequest.username(), clientIp);
 
+        org.springframework.security.core.Authentication authenticated;
         try {
-            authenticationManager.authenticate(
+            authenticated = authenticationManager.authenticate(
                     new UsernamePasswordAuthenticationToken(
                             authenticationRequest.username(),
                             authenticationRequest.password()
@@ -58,10 +59,10 @@ public class AuthenticateController {
 
         loginAttemptService.reset(authenticationRequest.username(), clientIp);
 
-        final UserDetails userDetails = myUserDetailsServices.loadUserByUsername(authenticationRequest.username());
+        final UserDetails userDetails = (UserDetails) authenticated.getPrincipal();
         final String jwt = jwtUtil.generateToken(userDetails);
         String[] card = userDetails.getUsername().split(" : ");
-        boolean passwordResetRequired = myUserDetailsServices.isPasswordResetRequired(card[0]);
+        boolean passwordResetRequired = ((com.example.valueinsoftbackend.SecurityPack.AccountUserDetails) userDetails).isPasswordResetRequired();
         return ResponseEntity.ok(new AuthenticationResponse(jwt, card[0], card[1], passwordResetRequired));
     }
 

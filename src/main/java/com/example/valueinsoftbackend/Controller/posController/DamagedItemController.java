@@ -4,6 +4,7 @@
 
 package com.example.valueinsoftbackend.Controller.posController;
 
+import com.example.valueinsoftbackend.Config.EndpointOwnership;
 import com.example.valueinsoftbackend.ExceptionPack.ApiException;
 import com.example.valueinsoftbackend.Model.DamagedItem;
 import com.example.valueinsoftbackend.Model.Request.CreateDamagedItemRequest;
@@ -68,6 +69,8 @@ public class DamagedItemController {
     }
 
     @PostMapping("{companyName}/{branchId}/add")
+    @Deprecated(forRemoval = true)
+    @EndpointOwnership(consumer = EndpointOwnership.Consumer.INTERNAL, owner = "legacy-damage-writer", capability = "inventory.adjustment.create", dataScope = EndpointOwnership.DataScope.COMPANY_BRANCH, lifecycle = EndpointOwnership.Lifecycle.DEPRECATED)
     public ResponseEntity<Object> newDamagedItem(
             @Valid @RequestBody CreateDamagedItemRequest damagedItem,
             @PathVariable("companyName") @Positive int companyId,
@@ -106,6 +109,8 @@ public class DamagedItemController {
     }
 
     @DeleteMapping("{companyName}/{branchId}/delete/{DId}")
+    @Deprecated(forRemoval = true)
+    @EndpointOwnership(consumer = EndpointOwnership.Consumer.INTERNAL, owner = "legacy-damage-hard-delete", capability = "inventory.adjustment.edit", dataScope = EndpointOwnership.DataScope.COMPANY_BRANCH, lifecycle = EndpointOwnership.Lifecycle.DEPRECATED)
     public ResponseEntity<Map<String, Boolean>> deleteDamagedItem(
             @PathVariable(value = "DId") @Positive int DId,
             @PathVariable("companyName") @Positive int companyId,

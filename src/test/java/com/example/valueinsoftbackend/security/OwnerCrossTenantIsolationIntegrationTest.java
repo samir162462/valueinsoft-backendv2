@@ -72,6 +72,7 @@ class OwnerCrossTenantIsolationIntegrationTest extends AbstractIntegrationTest {
     @Test
     @WithMockUser(username = "ownerA : Owner", roles = {"USER"})
     void ownerA_canStillReadOwnCompanyA_suppliers() throws Exception {
+        when(authenticatedEffectiveConfigurationService.isAuthenticatedCompanyOwner("ownerA : Owner", COMPANY_A, BRANCH_A)).thenReturn(true);
         ResolvedTenantContext contextA = mock(ResolvedTenantContext.class);
         when(contextA.getTenantId()).thenReturn(COMPANY_A);
         when(contextA.getActiveBranchId()).thenReturn(BRANCH_A);

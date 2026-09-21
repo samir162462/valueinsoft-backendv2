@@ -70,7 +70,13 @@ public class SupplierController {
         return supplierService.getSuppliers(scope.companyId(), branchId);
     }
 
-    @GetMapping({"{companyId}{branchId}/remain/{productId}", "{companyId}/{branchId}/remain/{productId}"})
+    @GetMapping("{companyId}/{branchId}/remain/{productId}")
+    @EndpointOwnership(
+            consumer = EndpointOwnership.Consumer.BRANCH_UI,
+            owner = "supplier-product-balance",
+            capability = "suppliers.account.read",
+            dataScope = EndpointOwnership.DataScope.COMPANY_BRANCH
+    )
     public String getRemaining(
             @PathVariable @Positive int productId,
             @PathVariable @Positive int companyId,
@@ -84,6 +90,24 @@ public class SupplierController {
                 "suppliers.account.read"
         );
         return supplierService.getRemainingAmountByProductId(companyId, branchId, productId).toString();
+    }
+
+    @GetMapping("{companyId}{branchId}/remain/{productId}")
+    @Deprecated(forRemoval = true)
+    @EndpointOwnership(
+            consumer = EndpointOwnership.Consumer.INTERNAL,
+            owner = "legacy-supplier-balance-compatibility",
+            capability = "suppliers.account.read",
+            dataScope = EndpointOwnership.DataScope.COMPANY_BRANCH,
+            lifecycle = EndpointOwnership.Lifecycle.DEPRECATED
+    )
+    public String getRemainingLegacy(
+            @PathVariable @Positive int productId,
+            @PathVariable @Positive int companyId,
+            @PathVariable @Positive int branchId,
+            Principal principal
+    ) {
+        return getRemaining(productId, companyId, branchId, principal);
     }
 
     @GetMapping("{companyId}/{branchId}/{supplierId}")
@@ -280,6 +304,13 @@ public class SupplierController {
 
     @GetMapping("{companyId}/{branchId}/SupplierSales/{supplierId}")
     @Deprecated(forRemoval = true)
+    @EndpointOwnership(
+            consumer = EndpointOwnership.Consumer.INTERNAL,
+            owner = "legacy-supplier-history-compatibility",
+            capability = "suppliers.account.read",
+            dataScope = EndpointOwnership.DataScope.COMPANY_BRANCH,
+            lifecycle = EndpointOwnership.Lifecycle.DEPRECATED
+    )
     public ResponseEntity<List<InventoryTransaction>> getSupplierSales(
             @PathVariable @Positive int supplierId,
             @PathVariable @Positive int companyId,
@@ -323,6 +354,13 @@ public class SupplierController {
 
     @GetMapping("{companyId}/{branchId}/SupplierBProduct/{supplierId}")
     @Deprecated(forRemoval = true)
+    @EndpointOwnership(
+            consumer = EndpointOwnership.Consumer.INTERNAL,
+            owner = "legacy-supplier-history-compatibility",
+            capability = "suppliers.account.read",
+            dataScope = EndpointOwnership.DataScope.COMPANY_BRANCH,
+            lifecycle = EndpointOwnership.Lifecycle.DEPRECATED
+    )
     public ResponseEntity<List<SupplierBProduct>> getSupplierBProduct(
             @PathVariable @Positive int supplierId,
             @PathVariable @Positive int companyId,

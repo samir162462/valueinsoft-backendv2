@@ -1,5 +1,6 @@
 package com.example.valueinsoftbackend.Controller.MoneyController;
 
+import com.example.valueinsoftbackend.Config.EndpointOwnership;
 import com.example.valueinsoftbackend.Model.Request.ExpenseUpsertRequest;
 import com.example.valueinsoftbackend.Service.security.AuthorizationService;
 import com.example.valueinsoftbackend.Service.ExpensesService;
@@ -41,6 +42,8 @@ public class ExpensesController {
     }
 
     @PostMapping("{companyId}/{branchId}/create")
+    @Deprecated
+    @EndpointOwnership(consumer = EndpointOwnership.Consumer.INTERNAL, owner = "legacy-manual-expense-writer", capability = "finance.entry.create", dataScope = EndpointOwnership.DataScope.COMPANY_BRANCH, lifecycle = EndpointOwnership.Lifecycle.DEPRECATED)
     public ResponseEntity<Object> create(@PathVariable @Positive int companyId,
                                          @PathVariable @Positive int branchId,
                                          @Valid @RequestBody ExpenseUpsertRequest body,
@@ -55,6 +58,8 @@ public class ExpensesController {
     }
 
     @PutMapping("{companyId}/{branchId}/update")
+    @Deprecated
+    @EndpointOwnership(consumer = EndpointOwnership.Consumer.INTERNAL, owner = "legacy-manual-expense-writer", capability = "finance.entry.edit", dataScope = EndpointOwnership.DataScope.COMPANY_BRANCH, lifecycle = EndpointOwnership.Lifecycle.DEPRECATED)
     public ResponseEntity<Object> updateById(@PathVariable @Positive int companyId,
                                              @PathVariable @Positive int branchId,
                                              @Valid @RequestBody ExpenseUpsertRequest body,

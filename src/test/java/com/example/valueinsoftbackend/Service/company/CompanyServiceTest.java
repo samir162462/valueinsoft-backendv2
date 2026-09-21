@@ -87,7 +87,7 @@ class CompanyServiceTest {
         CreateCompanyRequest request = createRequest();
         User owner = user(501, "owner");
         Company created = company(1074, "ValueINSoft");
-        when(dbUsers.getUserByUserNameOrEmail(eq("owner"))).thenReturn(owner);
+        when(dbUsers.getUserForUpdate(eq("owner"))).thenReturn(owner);
         when(dbCompany.ownerHasCompany(eq(501))).thenReturn(false);
         when(dbCompany.createCompany(eq("ValueINSoft"), eq("pro"), eq(2500), eq(501), eq("logo.png"), eq("EGP")))
                 .thenReturn(1074);
@@ -99,7 +99,7 @@ class CompanyServiceTest {
                 .thenReturn(new BranchCreationResponse(2001, true, true, "pending_payment", "First branch provisioned"));
         when(dbCompany.getCompanyById(eq(1074))).thenReturn(created);
 
-        Company result = companyService.createCompany(request);
+        Company result = companyService.createCompany(request, "owner : Client");
 
         assertEquals(1074, result.getCompanyId());
         verify(dbUsers).updateRole("public", 501, "Owner");
@@ -116,7 +116,7 @@ class CompanyServiceTest {
         request.setBranchMajor("mobile");
         request.setBranchName("Main");
         User owner = user(501, "owner");
-        when(dbUsers.getUserByUserNameOrEmail(eq("owner"))).thenReturn(owner);
+        when(dbUsers.getUserForUpdate(eq("owner"))).thenReturn(owner);
         when(dbCompany.ownerHasCompany(eq(501))).thenReturn(false);
         when(dbCompany.createCompany(eq("ValueINSoft"), eq("pro"), eq(2500), eq(501), eq("logo.png"), eq("EGP")))
                 .thenReturn(1074);
@@ -127,7 +127,7 @@ class CompanyServiceTest {
                 .thenReturn(new BranchCreationResponse(2001, true, true, "pending_payment", "First branch provisioned"));
         when(dbCompany.getCompanyById(eq(1074))).thenReturn(company(1074, "ValueINSoft"));
 
-        companyService.createCompany(request);
+        companyService.createCompany(request, "owner : Client");
 
         verify(businessPackageCatalogService).bootstrapTenantForNewCompany(1074, "pro", "mobile-retail", "pro", 501);
         verify(branchService).createFirstBranch(1074, "Main", "Egypt", "owner");
@@ -138,7 +138,7 @@ class CompanyServiceTest {
     void createCompanyRejectsIncompleteProvisioningBeforeLoadingCompany() {
         CreateCompanyRequest request = createRequest();
         User owner = user(501, "owner");
-        when(dbUsers.getUserByUserNameOrEmail(eq("owner"))).thenReturn(owner);
+        when(dbUsers.getUserForUpdate(eq("owner"))).thenReturn(owner);
         when(dbCompany.ownerHasCompany(eq(501))).thenReturn(false);
         when(dbCompany.createCompany(eq("ValueINSoft"), eq("pro"), eq(2500), eq(501), eq("logo.png"), eq("EGP")))
                 .thenReturn(1074);
@@ -148,7 +148,7 @@ class CompanyServiceTest {
                 .thenReturn(new BranchCreationResponse(2001, true, true, "pending_payment", "First branch provisioned"));
         when(dbCompany.finalizeCompanyProvisioning(eq(1074))).thenReturn(false);
 
-        ApiException exception = assertThrows(ApiException.class, () -> companyService.createCompany(request));
+        ApiException exception = assertThrows(ApiException.class, () -> companyService.createCompany(request, "owner : Client"));
 
         assertEquals("COMPANY_DEFAULTS_PROVISIONING_FAILED", exception.getCode());
         verify(dbCompany, never()).getCompanyById(1074);
@@ -157,10 +157,10 @@ class CompanyServiceTest {
     @Test
     void createCompanyRejectsOwnerThatAlreadyHasCompany() {
         User owner = user(501, "owner");
-        when(dbUsers.getUserByUserNameOrEmail(eq("owner"))).thenReturn(owner);
+        when(dbUsers.getUserForUpdate(eq("owner"))).thenReturn(owner);
         when(dbCompany.ownerHasCompany(eq(501))).thenReturn(true);
 
-        ApiException exception = assertThrows(ApiException.class, () -> companyService.createCompany(createRequest()));
+        ApiException exception = assertThrows(ApiException.class, () -> companyService.createCompany(createRequest(), "owner : Client"));
 
         assertEquals("OWNER_ALREADY_HAS_COMPANY", exception.getCode());
         verify(dbCompany, never()).createCompany(
@@ -192,6 +192,55 @@ class CompanyServiceTest {
         verify(dbCompany).updateCompanyImage(1074, "logo.png");
     }
 
+    @Test
+    void anonymousExistingAccountOnboardingIsRejectedBeforeLookupOrWrites() {
+        ApiException error = assertThrows(ApiException.class, () -> companyService.createCompany(createRequest(), null));
+        assertEquals("OWNER_AUTHENTICATION_REQUIRED", error.getCode());
+        Mockito.verifyNoInteractions(dbUsers, dbCompany, branchService, businessPackageCatalogService);
+    }
+
+    @Test
+    void authenticatedUserCannotSelectAnotherOwnerByEmailOrName() {
+        when(dbUsers.getUserForUpdate("attacker")).thenReturn(user(600, "attacker"));
+        for (String email : new String[]{null, "victim@example.com"}) {
+            CreateCompanyRequest request = createRequest();
+            request.setOwnerEmail(email);
+            ApiException error = assertThrows(ApiException.class, () -> companyService.createCompany(request, "attacker : Client"));
+            assertEquals("OWNER_IDENTITY_MISMATCH", error.getCode());
+        }
+        Mockito.verifyNoInteractions(dbCompany, branchService, businessPackageCatalogService);
+        verify(dbUsers, never()).getUserByUserNameOrEmail(Mockito.anyString());
+    }
+
+    @Test
+    void onboardingCannotMoveAnExistingTenantMember() {
+        User owner = user(501, "owner");
+        owner.setBranchId(12);
+        when(dbUsers.getUserForUpdate("owner")).thenReturn(owner);
+        ApiException error = assertThrows(ApiException.class, () -> companyService.createCompany(createRequest(), "owner : Owner"));
+        assertEquals("OWNER_ALREADY_ASSIGNED", error.getCode());
+        Mockito.verifyNoInteractions(dbCompany, branchService, businessPackageCatalogService);
+    }
+
+    @Test
+    void protectedRoleAssignmentAlsoPreventsMembershipTransfer() {
+        when(dbUsers.getUserForUpdate("owner")).thenReturn(user(501, "owner"));
+        when(dbUsers.hasActiveTenantAssignment(501)).thenReturn(true);
+        ApiException error = assertThrows(ApiException.class, () -> companyService.createCompany(createRequest(), "owner : Client"));
+        assertEquals("OWNER_ALREADY_ASSIGNED", error.getCode());
+        Mockito.verifyNoInteractions(dbCompany, branchService, businessPackageCatalogService);
+    }
+    @Test
+    void authenticatedUsernameIsNotTrimmedIntoAnotherIdentity() {
+        User attacker = user(600, " owner ");
+        attacker.setEmail("attacker@example.com");
+        when(dbUsers.getUserForUpdate(" owner ")).thenReturn(attacker);
+        ApiException error = assertThrows(ApiException.class,
+                () -> companyService.createCompany(createRequest(), " owner  : Client"));
+        assertEquals("OWNER_IDENTITY_MISMATCH", error.getCode());
+        verify(dbUsers, never()).getUserForUpdate("owner");
+        Mockito.verifyNoInteractions(dbCompany, branchService, businessPackageCatalogService);
+    }
     private CreateCompanyRequest createRequest() {
         CreateCompanyRequest request = new CreateCompanyRequest();
         request.setCompanyName(" ValueINSoft ");

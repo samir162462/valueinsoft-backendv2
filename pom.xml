@@ -20,7 +20,7 @@
 		<spring-ai.version>2.0.0</spring-ai.version>
 		<!-- P1-9: Postgres/Testcontainers tests are excluded from the default build (need Docker).
 		     Run them with: mvn test -Dsurefire.excludedGroups= -Dgroups=postgres -->
-		<surefire.excludedGroups>postgres</surefire.excludedGroups>
+		<surefire.excludedGroups>postgres,external-services</surefire.excludedGroups>
 	</properties>
 	<dependencyManagement>
 		<dependencies>
@@ -251,6 +251,61 @@
 				<artifactId>maven-surefire-plugin</artifactId>
 				<configuration>
 					<excludedGroups>${surefire.excludedGroups}</excludedGroups>
+                    <!-- One runner discovers both conventions; groups select disposable-resource suites. -->
+                    <includes>
+                        <include>**/Test*.java</include>
+                        <include>**/*Test.java</include>
+                        <include>**/*Tests.java</include>
+                        <include>**/*TestCase.java</include>
+                        <include>**/*IT.java</include>
+                    </includes>
+                    <failIfNoTests>true</failIfNoTests>
+          </configuration>
+        </plugin>
+        <!--
+          Coverage reporting, deliberately WITHOUT a failure threshold.
+
+          Until now nothing in this build measured a line, so "what is untested" could only
+          be answered by diffing class names against test names - approximate in both
+          directions. This makes the real number visible.
+
+          No `check` goal is bound on purpose. A gate set before the gaps are closed is a
+          gate that gets disabled the first time it blocks a release; the intent is to add
+          one that ratchets up from whatever baseline the Tier 1 work actually reaches.
+
+          Report lands at target/site/jacoco/index.html after `mvn test`.
+
+          The figure will UNDERSTATE reality while surefire.excludedGroups=postgres stands,
+          because those tests do not run in the default build. See that property near the
+          top of this file.
+        -->
+        <plugin>
+          <groupId>org.jacoco</groupId>
+          <artifactId>jacoco-maven-plugin</artifactId>
+          <version>0.8.12</version>
+          <executions>
+            <execution>
+              <id>jacoco-prepare-agent</id>
+              <goals>
+                <goal>prepare-agent</goal>
+              </goals>
+            </execution>
+            <execution>
+              <id>jacoco-report</id>
+              <phase>test</phase>
+              <goals>
+                <goal>report</goal>
+              </goals>
+            </execution>
+          </executions>
+          <configuration>
+            <excludes>
+              <!-- Behaviour-free or generated; counting these only inflates the number. -->
+              <exclude>**/dto/**</exclude>
+              <exclude>**/enums/**</exclude>
+              <exclude>**/Configuration/**</exclude>
+              <exclude>**/*Application.class</exclude>
+            </excludes>
 				</configuration>
 			</plugin>
 			<plugin>

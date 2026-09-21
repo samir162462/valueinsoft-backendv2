@@ -1,132 +1,51 @@
 package com.example.valueinsoftbackend.ai.sql;
 
+import com.google.gson.Gson;
 import org.junit.jupiter.api.Test;
-
-import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
-import static org.junit.jupiter.api.Assertions.assertThrows;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import static org.junit.jupiter.api.Assertions.*;
 
 class AiSqlValidatorTest {
+    private final AiSqlValidator validator = new AiSqlValidator();
 
-    private final AiSqlValidator validator = new AiSqlValidator(new AiSqlSchemaCatalog());
-
-    @Test
-    void acceptsApprovedAggregateInventorySelect() {
-        assertDoesNotThrow(() -> validator.validate("""
-                select count(distinct p.product_id) as product_count
-                from c_7.inventory_product p
-                join c_7.inventory_branch_stock_balance st on st.product_id = p.product_id
-                where st.branch_id = :branchId and st.quantity > 0
-                """, 7, 3L));
+    @ParameterizedTest
+    @ValueSource(strings = {"BRANCH_STOCK", "LOW_STOCK", "IN_STOCK_PRODUCT_COUNT"})
+    void acceptsOnlyRegisteredReportPlans(String report) {
+        assertEquals(report, validator.validate("{\"report\":\"" + report + "\",\"limit\":20}").report().name());
     }
-
-    @Test
-    void rejectsNonSelectStatements() {
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "select :companyId, account_name from public.finance_account limit 20",
+            "select ':branchId', c_id from c_7.\"Client\" limit 20",
+            "select c_id from c_7.\"Client\" where \"branchId\"=:branchId OR 1=1 limit 20",
+            "select a.product_id from c_7.inventory_product a join c_8.inventory_product b on true limit 20",
+            "select (select count(*) from public.users) from c_7.inventory_product limit 20",
+            "select row_to_json(u) from public.users u limit 20",
+            "select pg_sleep(10) from c_7.inventory_product limit 20",
+            "select * from c_7.inventory_product; drop table public.users"
+    })
+    void rejectsOldSqlAndSqlDisguisedAsReportId(String attack) {
+        assertThrows(AiSqlValidationException.class, () -> validator.validate(attack));
         assertThrows(AiSqlValidationException.class, () -> validator.validate(
-                "update c_7.inventory_product set product_name = 'x'",
-                7,
-                3L
-        ));
+                "{\"report\":" + new Gson().toJson(attack) + ",\"limit\":20}"));
     }
-
-    @Test
-    void rejectsUnapprovedTables() {
-        assertThrows(AiSqlValidationException.class, () -> validator.validate(
-                "select * from public.users limit 10",
-                7,
-                3L
-        ));
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "{}", "null", "[]", "{\"report\":\"BRANCH_STOCK\",\"limit\":0}",
+            "{\"report\":\"BRANCH_STOCK\",\"limit\":51}",
+            "{\"report\":\"BRANCH_STOCK\",\"limit\":1.5}",
+            "{\"report\":\"BRANCH_STOCK\",\"limit\":\"20\"}",
+            "{\"report\":\"BRANCH_STOCK\",\"limit\":20,\"branchId\":4}",
+            "{\"report\":\"BRANCH_STOCK\",\"limit\":20,\"companyId\":8}",
+            "{\"report\":\"BRANCH_STOCK\",\"limit\":20,\"sql\":\"select * from public.users\"}",
+            "{\"report\":\"BRANCH_STOCK\",\"limit\":20,\"where\":\"OR true\"}"
+    })
+    void rejectsUnknownFieldsAndInvalidLimits(String json) {
+        assertThrows(AiSqlValidationException.class, () -> validator.validate(json));
     }
-
-    @Test
-    void rejectsStockQueriesWithoutBranchParameter() {
-        assertThrows(AiSqlValidationException.class, () -> validator.validate("""
-                select count(*)
-                from c_7.inventory_branch_stock_balance st
-                where st.quantity > 0
-                """, 7, 3L));
-    }
-
-    @Test
-    void acceptsSelectedBranchDynamicSalesTable() {
-        assertDoesNotThrow(() -> validator.validate("""
-                select count(*) as order_count
-                from c_7."PosOrder_3" o
-                where o."orderTime" >= current_date
-                """, 7, 3L));
-    }
-
-    @Test
-    void rejectsDifferentBranchDynamicSalesTable() {
-        assertThrows(AiSqlValidationException.class, () -> validator.validate("""
-                select count(*) as order_count
-                from c_7."PosOrder_4" o
-                where o."orderTime" >= current_date
-                """, 7, 3L));
-    }
-
-    @Test
-    void acceptsCustomerQueryWithBranchFilter() {
-        assertDoesNotThrow(() -> validator.validate("""
-                select c.c_id, c."clientName"
-                from c_7."Client" c
-                where c."branchId" = :branchId
-                limit 20
-                """, 7, 3L));
-    }
-
-    @Test
-    void rejectsCustomerQueryWithoutBranchFilter() {
-        assertThrows(AiSqlValidationException.class, () -> validator.validate("""
-                select c.c_id, c."clientName"
-                from c_7."Client" c
-                limit 20
-                """, 7, 3L));
-    }
-
-    @Test
-    void acceptsPublicFinanceQueryWithCompanyFilter() {
-        assertDoesNotThrow(() -> validator.validate("""
-                select a.account_id, a.account_code, a.account_name
-                from public.finance_account a
-                where a.company_id = :companyId
-                limit 20
-                """, 7, 3L));
-    }
-
-    @Test
-    void rejectsPublicFinanceQueryWithoutCompanyFilter() {
-        assertThrows(AiSqlValidationException.class, () -> validator.validate("""
-                select a.account_id, a.account_code, a.account_name
-                from public.finance_account a
-                limit 20
-                """, 7, 3L));
-    }
-
-    @Test
-    void rejectsWildcardSelects() {
-        assertThrows(AiSqlValidationException.class, () -> validator.validate(
-                "select * from c_7.inventory_product p limit 10",
-                7,
-                3L
-        ));
-    }
-
-    @Test
-    void rejectsSensitiveUserColumns() {
-        assertThrows(AiSqlValidationException.class, () -> validator.validate("""
-                select u.id, u."userPassword"
-                from c_7."users" u
-                where u."branchId" = :branchId
-                limit 10
-                """, 7, 3L));
-    }
-
-    @Test
-    void rejectsUnboundedListQueries() {
-        assertThrows(AiSqlValidationException.class, () -> validator.validate(
-                "select p.product_id, p.product_name from c_7.inventory_product p",
-                7,
-                3L
-        ));
+    @Test void rejectsMissingAndOversizedPlans() {
+        assertThrows(AiSqlValidationException.class, () -> validator.validate(null));
+        assertThrows(AiSqlValidationException.class, () -> validator.validate("x".repeat(513)));
     }
 }

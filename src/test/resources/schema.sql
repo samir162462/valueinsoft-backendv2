@@ -30,5 +30,6 @@ CREATE TABLE IF NOT EXISTS public.users (
     gender INTEGER,
     "creationTime" TIMESTAMP,
     "imgFile" VARCHAR(255),
-    password_reset_required BOOLEAN NOT NULL DEFAULT FALSE
+    password_reset_required BOOLEAN NOT NULL DEFAULT FALSE,
+    credential_version BIGINT NOT NULL DEFAULT 0
 );

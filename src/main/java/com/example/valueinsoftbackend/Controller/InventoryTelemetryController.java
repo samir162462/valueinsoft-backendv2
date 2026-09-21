@@ -1,5 +1,6 @@
 package com.example.valueinsoftbackend.Controller;
 
+import com.example.valueinsoftbackend.Config.EndpointOwnership;
 import com.example.valueinsoftbackend.Model.Request.Inventory.InventoryClientTelemetryRequest;
 import com.example.valueinsoftbackend.Service.inventory.InventoryObservabilityMetrics;
 import com.example.valueinsoftbackend.Service.security.AuthorizationService;
@@ -28,6 +29,7 @@ public class InventoryTelemetryController {
     }
 
     @PostMapping("/events")
+    @EndpointOwnership(consumer = EndpointOwnership.Consumer.BRANCH_UI, owner = "inventory-observability", capability = "inventory.item.read", dataScope = EndpointOwnership.DataScope.COMPANY_BRANCH)
     public ResponseEntity<Void> record(@Valid @RequestBody InventoryClientTelemetryRequest request,
                                        Principal principal) {
         authorizationService.assertAuthenticatedCapability(

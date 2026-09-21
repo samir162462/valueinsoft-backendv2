@@ -107,6 +107,7 @@ class TenantIsolationAuthorizationTest {
 
     @Test
     void ownerA_isAllowedForOwnCompanyEvenWithoutAnExplicitGrant() {
+        when(configService.isAuthenticatedCompanyOwner(OWNER_A, COMPANY_A, BRANCH_A)).thenReturn(true);
         // Membership resolves (empty grant list); owner short-circuit still allows in-tenant.
         when(configService.getEffectiveCapabilitiesForAuthenticatedUser(eq(OWNER_A), eq(COMPANY_A), eq(BRANCH_A)))
                 .thenReturn(new ArrayList<>());

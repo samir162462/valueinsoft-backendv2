@@ -173,6 +173,14 @@ public class ProductController {
     }
 
     @PostMapping("{companyId}/{branchId}/saveProduct")
+    @Deprecated(forRemoval = true)
+    @EndpointOwnership(
+            consumer = EndpointOwnership.Consumer.INTERNAL,
+            owner = "legacy-product-create-compatibility",
+            capability = "inventory.item.create",
+            dataScope = EndpointOwnership.DataScope.COMPANY_BRANCH,
+            lifecycle = EndpointOwnership.Lifecycle.DEPRECATED
+    )
     public ResponseEntity<ProductOperationResponse> newProduct(@Valid @RequestBody Product newProProduct,
                                                                @PathVariable @Pattern(regexp = "\\d+", message = "branchId must be numeric") String branchId,
                                                                @PathVariable @Positive int companyId,
@@ -262,6 +270,14 @@ public class ProductController {
     }
 
     @GetMapping("/PN/{companyId}/{branchId}/{text}")
+    @Deprecated(forRemoval = true)
+    @EndpointOwnership(
+            consumer = EndpointOwnership.Consumer.INTERNAL,
+            owner = "legacy-product-name-search",
+            capability = "inventory.item.read",
+            dataScope = EndpointOwnership.DataScope.COMPANY_BRANCH,
+            lifecycle = EndpointOwnership.Lifecycle.DEPRECATED
+    )
     public ResponseEntity<List<ProductUtilNames>> productNames(@PathVariable("companyId") @Positive int companyId,
                                                                @PathVariable("branchId") @Positive int branchId,
                                                                @PathVariable("text") String text,

@@ -1,5 +1,6 @@
 package com.example.valueinsoftbackend.Controller;
 
+import com.example.valueinsoftbackend.Config.EndpointOwnership;
 import com.example.valueinsoftbackend.ExceptionPack.ApiException;
 import com.example.valueinsoftbackend.Model.InventoryWorkspace.InventoryAnalysisResponse;
 import com.example.valueinsoftbackend.Model.InventoryWorkspace.InventoryCatalogBrowseResponse;
@@ -105,6 +106,7 @@ public class InventoryWorkspaceController {
     }
 
     @PostMapping("/products/assign-existing")
+    @EndpointOwnership(consumer = EndpointOwnership.Consumer.BRANCH_UI, owner = "inventory-catalog", capability = "inventory.item.edit", dataScope = EndpointOwnership.DataScope.COMPANY_BRANCH)
     public void assignExistingProductToBranch(Principal principal,
                                               @Valid @RequestBody InventoryProductAssignRequest request) {
         authorize(principal, request.getCompanyId(), request.getBranchId(), "inventory.item.edit");
@@ -142,6 +144,7 @@ public class InventoryWorkspaceController {
     }
 
     @PutMapping("/presets/{presetId}")
+    @EndpointOwnership(consumer = EndpointOwnership.Consumer.BRANCH_UI, owner = "inventory-saved-views", capability = "inventory.item.read", dataScope = EndpointOwnership.DataScope.COMPANY_BRANCH)
     public InventoryPresetResponse updatePreset(Principal principal,
                                                 @PathVariable String presetId,
                                                 @Valid @RequestBody InventoryPresetUpdateRequest request) {
@@ -160,6 +163,7 @@ public class InventoryWorkspaceController {
     }
 
     @DeleteMapping("/presets/{presetId}")
+    @EndpointOwnership(consumer = EndpointOwnership.Consumer.BRANCH_UI, owner = "inventory-saved-views", capability = "inventory.item.read", dataScope = EndpointOwnership.DataScope.COMPANY_BRANCH)
     public void deletePreset(Principal principal,
                              @PathVariable String presetId) {
         TenantScopeGuard.ResolvedTenantScope scope = authorize(

@@ -1,5 +1,6 @@
 package com.example.valueinsoftbackend.Controller;
 
+import com.example.valueinsoftbackend.Config.EndpointOwnership;
 import com.example.valueinsoftbackend.Model.Response.Inventory.InventoryApiConventionsResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -12,6 +13,7 @@ import java.util.List;
 
 @RestController
 @RequestMapping("/api/v2/inventory")
+@EndpointOwnership(consumer = EndpointOwnership.Consumer.PUBLIC, owner = "inventory-api-contract", dataScope = EndpointOwnership.DataScope.PUBLIC)
 @Tag(name = "Inventory API v2", description = "Versioned inventory contract and compatibility endpoints")
 public class InventoryV2ContractController {
 

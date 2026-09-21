@@ -8,6 +8,7 @@ import com.example.valueinsoftbackend.Model.Request.CreateCompanyRequest;
 import com.example.valueinsoftbackend.Model.Request.UpdateCompanyImageRequest;
 import com.example.valueinsoftbackend.Service.security.AuthorizationService;
 import com.example.valueinsoftbackend.Service.company.CompanyService;
+import com.example.valueinsoftbackend.Service.platform.PlatformAuthorizationService;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.annotation.Validated;
@@ -16,7 +17,6 @@ import org.springframework.web.bind.annotation.*;
 
 import java.security.Principal;
 import java.util.ArrayList;
-import java.util.Map;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Positive;
@@ -31,10 +31,14 @@ public class CompanyController {
 
     private final CompanyService companyService;
     private final AuthorizationService authorizationService;
+    private final PlatformAuthorizationService platformAuthorizationService;
 
-    public CompanyController(CompanyService companyService, AuthorizationService authorizationService) {
+    public CompanyController(CompanyService companyService,
+                             AuthorizationService authorizationService,
+                             PlatformAuthorizationService platformAuthorizationService) {
         this.companyService = companyService;
         this.authorizationService = authorizationService;
+        this.platformAuthorizationService = platformAuthorizationService;
     }
 
     @RequestMapping(value = "/getCompany", method = RequestMethod.GET)
@@ -60,9 +64,20 @@ public class CompanyController {
 
 
     @RequestMapping(value = "/getAllCompanies", method = RequestMethod.GET)
+    @Deprecated(forRemoval = true)
+    @EndpointOwnership(
+            consumer = EndpointOwnership.Consumer.INTERNAL,
+            owner = "legacy-platform-company-list",
+            capability = "platform.company.read",
+            dataScope = EndpointOwnership.DataScope.PLATFORM,
+            lifecycle = EndpointOwnership.Lifecycle.DEPRECATED
+    )
     @ResponseBody
     public ArrayList<Company> getAllCompanies(
+            Principal principal
     ) {
+        platformAuthorizationService.requirePlatformCapability(
+                principal.getName(), "platform.company.read");
         return companyService.getAllCompanies();
     }
 
@@ -113,8 +128,8 @@ public class CompanyController {
             capability = "anonymous.company.register",
             dataScope = EndpointOwnership.DataScope.PUBLIC
     )
-    public Company newCompany(@Valid @RequestBody CreateCompanyRequest request) {
-        return companyService.createCompany(request);
+    public Company newCompany(@Valid @RequestBody CreateCompanyRequest request, Principal principal) {
+        return companyService.createCompany(request, principal == null ? null : principal.getName());
 
     }
 
@@ -132,12 +147,4 @@ public class CompanyController {
         return ResponseEntity.status(HttpStatus.ACCEPTED).body("Image Changed!");
     }
 
-
-    @GetMapping("/listHeaders")
-    public ResponseEntity<String> listAllHeaders(
-            @RequestHeader Map<String, String> headers) {
-        headers.forEach((key, value) -> log.debug("Header '{}' = {}", key, value));
-        return new ResponseEntity<String>(
-                String.format("Listed %d headers", headers.size()), HttpStatus.OK);
-    }
 }

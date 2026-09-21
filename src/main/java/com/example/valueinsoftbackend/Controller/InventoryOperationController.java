@@ -1,5 +1,6 @@
 package com.example.valueinsoftbackend.Controller;
 
+import com.example.valueinsoftbackend.Config.EndpointOwnership;
 import com.example.valueinsoftbackend.Model.InventoryOperation.InventoryDocumentStatus;
 import com.example.valueinsoftbackend.Model.InventoryOperation.InventoryDocumentType;
 import com.example.valueinsoftbackend.Model.InventoryOperation.InventoryOperationModels;
@@ -90,6 +91,7 @@ public class InventoryOperationController {
     }
 
     @PostMapping("/{documentId}/submit")
+    @EndpointOwnership(consumer = EndpointOwnership.Consumer.BRANCH_UI, owner = "inventory-operations", capability = "inventory.operation.submit", dataScope = EndpointOwnership.DataScope.COMPANY_BRANCH)
     public InventoryOperationModels.DetailResponse submit(
             @PathVariable @Positive long documentId,
             @RequestParam @Positive int companyId,
@@ -101,6 +103,7 @@ public class InventoryOperationController {
     }
 
     @PostMapping("/{documentId}/approve")
+    @EndpointOwnership(consumer = EndpointOwnership.Consumer.BRANCH_UI, owner = "inventory-operations", capability = "inventory.operation.approve", dataScope = EndpointOwnership.DataScope.COMPANY_BRANCH)
     public InventoryOperationModels.DetailResponse approve(
             @PathVariable @Positive long documentId,
             @RequestParam @Positive int companyId,
@@ -112,6 +115,7 @@ public class InventoryOperationController {
     }
 
     @PostMapping("/{documentId}/start")
+    @EndpointOwnership(consumer = EndpointOwnership.Consumer.BRANCH_UI, owner = "inventory-operations", capability = "inventory.operation.start", dataScope = EndpointOwnership.DataScope.COMPANY_BRANCH)
     public InventoryOperationModels.DetailResponse start(
             @PathVariable @Positive long documentId,
             @RequestParam @Positive int companyId,
@@ -123,6 +127,7 @@ public class InventoryOperationController {
     }
 
     @PostMapping("/{documentId}/cancel")
+    @EndpointOwnership(consumer = EndpointOwnership.Consumer.BRANCH_UI, owner = "inventory-operations", capability = "inventory.operation.cancel", dataScope = EndpointOwnership.DataScope.COMPANY_BRANCH)
     public InventoryOperationModels.DetailResponse cancel(
             @PathVariable @Positive long documentId,
             @RequestParam @Positive int companyId,

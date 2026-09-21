@@ -21,7 +21,7 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.ConstraintViolationException;
 import java.time.Instant;
-import java.util.ArrayList;
+
 import java.util.List;
 import java.util.NoSuchElementException;
 import java.util.stream.Collectors;
@@ -119,13 +119,13 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(DataIntegrityViolationException.class)
     public ResponseEntity<ApiErrorResponse> handleDataIntegrityViolation(DataIntegrityViolationException exception,
                                                                          HttpServletRequest request) {
-        log.error("Data integrity failure on {}", request.getRequestURI(), exception);
+        log.error("Data integrity failure on {} ({})", request.getRequestURI(), exception.getMostSpecificCause().getClass().getSimpleName());
         return buildResponse(
                 HttpStatus.CONFLICT,
                 "DATA_INTEGRITY_VIOLATION",
                 "The request conflicts with database constraints",
                 request,
-                collectDatabaseDetails(exception)
+                null
         );
     }
 
@@ -168,12 +168,4 @@ public class GlobalExceptionHandler {
         return fieldError.getField() + ": " + fieldError.getDefaultMessage();
     }
 
-    private List<String> collectDatabaseDetails(DataIntegrityViolationException exception) {
-        List<String> details = new ArrayList<>();
-        Throwable cause = exception.getMostSpecificCause();
-        if (cause != null && cause.getMessage() != null && !cause.getMessage().isBlank()) {
-            details.add(cause.getMessage());
-        }
-        return details.isEmpty() ? null : details;
-    }
 }

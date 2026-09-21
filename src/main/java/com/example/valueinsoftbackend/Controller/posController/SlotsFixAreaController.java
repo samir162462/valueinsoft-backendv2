@@ -4,11 +4,15 @@
 
 package com.example.valueinsoftbackend.Controller.posController;
 
+import com.example.valueinsoftbackend.Config.EndpointOwnership;
 import com.example.valueinsoftbackend.Model.Request.FixAreaSlotCreateRequest;
 import com.example.valueinsoftbackend.Model.Request.FixAreaSlotUpdateRequest;
 import com.example.valueinsoftbackend.Model.Slots.SlotsFixArea;
 import com.example.valueinsoftbackend.Service.security.AuthorizationService;
+import com.example.valueinsoftbackend.Service.security.AuthenticatedEffectiveConfigurationService;
 import com.example.valueinsoftbackend.Service.FixAreaService;
+import com.example.valueinsoftbackend.ExceptionPack.ApiException;
+import org.springframework.http.HttpStatus;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.annotation.Validated;
@@ -27,12 +31,15 @@ public class SlotsFixAreaController {
 
     private final FixAreaService fixAreaService;
     private final AuthorizationService authorizationService;
+    private final AuthenticatedEffectiveConfigurationService contexts;
 
     @Autowired
     public SlotsFixAreaController(FixAreaService fixAreaService,
-                                  AuthorizationService authorizationService) {
+                                  AuthorizationService authorizationService,
+                                  AuthenticatedEffectiveConfigurationService contexts) {
         this.fixAreaService = fixAreaService;
         this.authorizationService = authorizationService;
+        this.contexts = contexts;
     }
 
     @RequestMapping(value = "{companyName}/{branchId}/allFixSlots/{month}", method = RequestMethod.GET)
@@ -85,6 +92,8 @@ public class SlotsFixAreaController {
     }
 
     @GetMapping("{companyName}/{branchId}/fixSlotById/{faId}")
+    @Deprecated
+    @EndpointOwnership(consumer = EndpointOwnership.Consumer.INTERNAL, owner = "legacy-repair-slot-detail", capability = "pos.repair.read", dataScope = EndpointOwnership.DataScope.COMPANY_BRANCH, lifecycle = EndpointOwnership.Lifecycle.DEPRECATED)
     public ResponseEntity<SlotsFixArea> getFixSlotById(
             @PathVariable("companyName") @Positive int companyId,
             @PathVariable @Positive int branchId,
@@ -106,13 +115,17 @@ public class SlotsFixAreaController {
             @RequestParam("query") String query,
             Principal principal
     ) {
+        var context = contexts.resolveTenantContextForAuthenticatedUser(principal.getName(), companyId, null);
+        Integer branchId = context.getActiveBranchId();
+        if (!context.isCompanyOwner() && (branchId == null || branchId <= 0)) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "BRANCH_ACCESS_DENIED", "No active branch assigned");
+        }
         authorizationService.assertAuthenticatedCapability(
-                principal.getName(),
-                companyId,
-                null,
-                "pos.repair.read"
+                principal.getName(), companyId, branchId, "pos.repair.read"
         );
-        return ResponseEntity.ok(fixAreaService.searchFixSlots(companyId, query));
+        return ResponseEntity.ok(context.isCompanyOwner()
+                ? fixAreaService.searchFixSlots(companyId, query)
+                : fixAreaService.searchFixSlots(companyId, branchId, query));
     }
 
     @PutMapping("{companyName}/markPaid")

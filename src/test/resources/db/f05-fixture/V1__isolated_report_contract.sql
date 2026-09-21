@@ -1,0 +1,10 @@
+CREATE SCHEMA c_970001;
+CREATE SCHEMA c_970002;
+CREATE TABLE c_970001.inventory_product (product_id BIGINT PRIMARY KEY, product_name VARCHAR(100), owner_secret VARCHAR(100));
+CREATE TABLE c_970002.inventory_product (product_id BIGINT PRIMARY KEY, product_name VARCHAR(100), owner_secret VARCHAR(100));
+CREATE TABLE c_970001.inventory_branch_stock_balance (branch_id INTEGER, product_id BIGINT, quantity INTEGER, reserved_qty INTEGER, PRIMARY KEY(branch_id, product_id));
+CREATE TABLE c_970002.inventory_branch_stock_balance (branch_id INTEGER, product_id BIGINT, quantity INTEGER, reserved_qty INTEGER, PRIMARY KEY(branch_id, product_id));
+INSERT INTO c_970001.inventory_product VALUES (1, 'LOCAL_PRODUCT', 'PRIVATE_SECRET'), (2, 'SECOND_LOCAL', 'PRIVATE_SECRET'), (3, 'FOREIGN_BRANCH', 'PRIVATE_SECRET');
+INSERT INTO c_970002.inventory_product VALUES (1, 'FOREIGN_TENANT', 'PRIVATE_SECRET');
+INSERT INTO c_970001.inventory_branch_stock_balance VALUES (970011, 1, 3, 1), (970011, 2, 8, 0), (970012, 1, 900, 0), (970012, 3, 700, 0);
+INSERT INTO c_970002.inventory_branch_stock_balance VALUES (970021, 1, 999, 0);

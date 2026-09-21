@@ -64,6 +64,14 @@ public class BranchController {
     }
 
     @RequestMapping(value = "/getBranchById", method = RequestMethod.GET)
+    @Deprecated(forRemoval = true)
+    @EndpointOwnership(
+            consumer = EndpointOwnership.Consumer.INTERNAL,
+            owner = "legacy-company-settings-compatibility",
+            capability = "company.settings.read",
+            dataScope = EndpointOwnership.DataScope.COMPANY,
+            lifecycle = EndpointOwnership.Lifecycle.DEPRECATED
+    )
     @ResponseBody
     public Company getCompanyById(@RequestParam("id") @Positive int id,
                                   Principal principal) {
@@ -77,6 +85,14 @@ public class BranchController {
     }
 
     @RequestMapping(value = "{id}/getBranchesByCompanyId", method = RequestMethod.GET)
+    @Deprecated(forRemoval = true)
+    @EndpointOwnership(
+            consumer = EndpointOwnership.Consumer.INTERNAL,
+            owner = "legacy-platform-company-branches",
+            capability = "company.settings.read",
+            dataScope = EndpointOwnership.DataScope.COMPANY,
+            lifecycle = EndpointOwnership.Lifecycle.DEPRECATED
+    )
     @ResponseBody
     public ArrayList<Branch> getBranchesByCompanyId(@PathVariable("id") @Positive int id,
                                                     Principal principal) {
@@ -148,6 +164,12 @@ public class BranchController {
     }
 
     @RequestMapping(value = "/{tenantId}/{branchId}/settings", method = RequestMethod.GET)
+    @EndpointOwnership(
+            consumer = EndpointOwnership.Consumer.BRANCH_UI,
+            owner = "branch-settings-editor",
+            capability = "company.settings.read",
+            dataScope = EndpointOwnership.DataScope.COMPANY_BRANCH
+    )
     @ResponseBody
     public BranchSettingsBundleResponse getBranchSettings(@PathVariable("tenantId") @Positive int tenantId,
                                                           @PathVariable("branchId") @Positive int branchId,
@@ -156,6 +178,12 @@ public class BranchController {
     }
 
     @RequestMapping(value = "/{tenantId}/{branchId}/settings", method = RequestMethod.PUT)
+    @EndpointOwnership(
+            consumer = EndpointOwnership.Consumer.BRANCH_UI,
+            owner = "branch-settings-editor",
+            capability = "company.settings.edit",
+            dataScope = EndpointOwnership.DataScope.COMPANY_BRANCH
+    )
     @ResponseBody
     public BranchSettingsBundleResponse saveBranchSettings(@PathVariable("tenantId") @Positive int tenantId,
                                                            @PathVariable("branchId") @Positive int branchId,

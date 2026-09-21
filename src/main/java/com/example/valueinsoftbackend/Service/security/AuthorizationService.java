@@ -68,11 +68,9 @@ public class AuthorizationService {
                         branchId
                 );
 
-        // Owners retain broad access, but ONLY within a tenant/branch they belong to
-        // (membership was verified above). This preserves in-tenant owner privileges
-        // while closing the cross-tenant bypass.
-        if (isOwnerPrincipal(authenticatedName)) {
-            log.info("Capability Check | User: {} | Key: {} | Branch: {} | Allowed: true | Reason: owner_role_in_tenant",
+        // Broad owner authority comes from the persisted company relationship, never a role label.
+        if (authenticatedEffectiveConfigurationService.isAuthenticatedCompanyOwner(authenticatedName, tenantId, branchId)) {
+            log.info("Capability Check | User: {} | Key: {} | Branch: {} | Allowed: true | Reason: recorded_company_owner",
                     authenticatedName, capabilityKey, branchId);
             return true;
         }
@@ -115,14 +113,5 @@ public class AuthorizationService {
             return value.split(" : ")[0];
         }
         return value == null ? "" : value.trim();
-    }
-
-    private boolean isOwnerPrincipal(String value) {
-        if (value == null || !value.contains(" : ")) {
-            return false;
-        }
-
-        String[] parts = value.split(" : ", 2);
-        return parts.length == 2 && "Owner".equalsIgnoreCase(parts[1].trim());
     }
 }

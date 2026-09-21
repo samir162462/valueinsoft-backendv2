@@ -1,5 +1,6 @@
 package com.example.valueinsoftbackend.Controller;
 
+import com.example.valueinsoftbackend.Config.EndpointOwnership;
 import com.example.valueinsoftbackend.Model.Client;
 import com.example.valueinsoftbackend.Model.Product;
 import com.example.valueinsoftbackend.Model.Configuration.ConfigurationAdminUserSummary;
@@ -303,6 +304,12 @@ public class PlatformAdminController {
     }
 
     @GetMapping("/companies/{tenantId}/products")
+    @EndpointOwnership(
+            consumer = EndpointOwnership.Consumer.ADMIN_UI,
+            owner = "platform-company-360",
+            capability = "platform.admin.read",
+            dataScope = EndpointOwnership.DataScope.PLATFORM
+    )
     public ArrayList<Product> getCompanyProducts(Principal principal,
                                                  @PathVariable @Positive int tenantId,
                                                  @RequestParam(value = "branchId", required = false) @Positive Integer branchId,

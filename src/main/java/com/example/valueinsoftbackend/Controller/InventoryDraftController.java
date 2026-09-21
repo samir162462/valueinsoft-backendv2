@@ -1,5 +1,6 @@
 package com.example.valueinsoftbackend.Controller;
 
+import com.example.valueinsoftbackend.Config.EndpointOwnership;
 import com.example.valueinsoftbackend.Model.InventoryDraft.InventoryDraftKind;
 import com.example.valueinsoftbackend.Model.InventoryDraft.InventoryDraftModels;
 import com.example.valueinsoftbackend.Model.InventoryDraft.InventoryDraftStatus;
@@ -33,6 +34,7 @@ public class InventoryDraftController {
     }
 
     @PostMapping
+    @EndpointOwnership(consumer = EndpointOwnership.Consumer.BRANCH_UI, owner = "inventory-drafts", capability = "inventory.draft.create", dataScope = EndpointOwnership.DataScope.COMPANY_BRANCH)
     public ResponseEntity<InventoryDraftModels.DraftResponse> create(
             @Valid @RequestBody InventoryDraftModels.CreateRequest request, Principal principal) {
         authorize(principal, request.companyId(), request.branchId(), "inventory.draft.create");
@@ -74,6 +76,7 @@ public class InventoryDraftController {
     }
 
     @PutMapping("/{documentId}")
+    @EndpointOwnership(consumer = EndpointOwnership.Consumer.BRANCH_UI, owner = "inventory-drafts", capability = "inventory.draft.edit", dataScope = EndpointOwnership.DataScope.COMPANY_BRANCH)
     public InventoryDraftModels.DraftResponse update(
             @PathVariable @Positive long documentId,
             @RequestParam @Positive int companyId,

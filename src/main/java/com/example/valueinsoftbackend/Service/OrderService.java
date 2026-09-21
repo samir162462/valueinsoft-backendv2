@@ -477,6 +477,12 @@ public class OrderService {
         order.setReceivablePartyType(request.receivablePartyType());
         order.setReceivableSupplierId(request.receivableSupplierId());
         order.setExpectedShiftId(request.expectedShiftId());
+        // Without this the key was accepted, validated and trimmed by CreateOrderRequest and
+        // then dropped here, so `DbPosOrder.addOrder` saw null and skipped its dedup branch
+        // entirely (see the `getIdempotencyKey() != null` guard there). Every retry created a
+        // second order and `idempotencyHit` was never true — meaning the POS client's replay
+        // safety, and the offline outbox that depends on it, were doing nothing at all.
+        order.setIdempotencyKey(request.idempotencyKey());
         return order;
     }
 }

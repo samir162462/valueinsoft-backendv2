@@ -405,8 +405,8 @@ public class AiToolRegistry {
         // --- SQL AGENT TOOL ---
         tools.add(new AiToolDefinition(
                 "executeSqlQuery",
-                "Runs a safe, direct read-only SQL query on the business database to answer ad-hoc questions when standard tools are insufficient.",
-                "{\"type\":\"object\",\"properties\":{\"branchId\":{\"type\":\"integer\",\"description\":\"The branch ID\"},\"sqlQuery\":{\"type\":\"string\",\"description\":\"The direct SELECT SQL statement to execute.\"}},\"required\":[\"branchId\",\"sqlQuery\"]}",
+                "Answers inventory stock, low-stock and in-stock product-count questions using approved reports. Other reports are unsupported.",
+                "{\"type\":\"object\",\"properties\":{\"branchId\":{\"type\":\"integer\",\"description\":\"The branch ID\"},\"sqlQuery\":{\"type\":\"string\",\"description\":\"The inventory question in natural language. Raw SQL is not executed.\"}},\"required\":[\"branchId\",\"sqlQuery\"]}",
                 wrap("executeSqlQuery", listener, input -> {
                     JsonObject args = gson.fromJson(input, JsonObject.class);
                     long branchId = args.get("branchId").getAsLong();

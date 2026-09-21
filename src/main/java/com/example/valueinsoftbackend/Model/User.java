@@ -9,7 +9,7 @@ import java.sql.Timestamp;
 public class User {
     int userId;
     String userName;
-    String userPassword;
+    transient String userPassword;
     String email;
     String firstName;
     String lastName;
@@ -19,6 +19,10 @@ public class User {
     int branchId;
     Timestamp creationTime;
     boolean passwordResetRequired;
+    transient long credentialVersion;
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public long getCredentialVersion() { return credentialVersion; }
+    public void setCredentialVersion(long value) { credentialVersion = value; }
 
 
 
@@ -65,6 +69,8 @@ public class User {
         this.userName = userName;
     }
 
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    @io.swagger.v3.oas.annotations.media.Schema(hidden = true)
     public String getUserPassword() {
         return userPassword;
     }

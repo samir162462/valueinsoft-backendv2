@@ -1,6 +1,7 @@
 package com.example.valueinsoftbackend.Controller;
 
 import com.example.valueinsoftbackend.Config.BillingProperties;
+import com.example.valueinsoftbackend.Config.EndpointOwnership;
 import com.example.valueinsoftbackend.ExceptionPack.ApiException;
 import com.example.valueinsoftbackend.Model.Billing.BillingInvoicePaymentContext;
 import com.example.valueinsoftbackend.Model.Billing.BillingPaymentAttemptSnapshot;
@@ -76,13 +77,19 @@ public class BillingInvoicePaymentController {
     }
 
     @PostMapping("/{invoiceId}/settle-from-balance")
+    @EndpointOwnership(
+            consumer = EndpointOwnership.Consumer.COMPANY_UI,
+            owner = "company-billing",
+            capability = "company.settings.edit",
+            dataScope = EndpointOwnership.DataScope.COMPANY_BRANCH
+    )
     public BillingPaymentInitiationResponse settleFromBalance(
             @PathVariable @Positive long invoiceId,
             @RequestBody(required = false) BillingPaymentInitiationRequest request,
             Principal principal) {
         assertBalanceFirstApisEnabled();
         assertCapability(invoiceId, principal, "company.settings.edit");
-        return billingInvoicePaymentService.settleFromBalance(invoiceId, request);
+        return billingInvoicePaymentService.settleFromBalance(invoiceId, request, principal.getName());
     }
 
     private void assertBalanceFirstApisEnabled() {

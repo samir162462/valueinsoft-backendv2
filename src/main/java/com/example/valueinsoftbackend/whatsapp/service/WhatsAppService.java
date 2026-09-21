@@ -186,6 +186,7 @@ public class WhatsAppService {
     }
 
     private WhatsAppSettings validateAndGetSettings(long companyId) {
+        encryptionService.requireAvailable();
         WhatsAppSettings settings = settingsService.getRawSettings(companyId);
         if (settings == null) {
             throw new WhatsAppException(HttpStatus.BAD_REQUEST, "SETTINGS_NOT_FOUND", "SETTINGS_NOT_FOUND", "WhatsApp settings not found for this company");

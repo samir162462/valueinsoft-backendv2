@@ -1,9 +1,11 @@
 package com.example.valueinsoftbackend.Controller.posController;
 
+import com.example.valueinsoftbackend.Config.EndpointOwnership;
 import com.example.valueinsoftbackend.Model.MainMajor;
 import com.example.valueinsoftbackend.Model.Configuration.BusinessPackageConfig;
 import com.example.valueinsoftbackend.Model.Request.SaveCategoryRequest;
 import com.example.valueinsoftbackend.Service.security.AuthorizationService;
+import com.example.valueinsoftbackend.Service.security.AuthenticatedEffectiveConfigurationService;
 import com.example.valueinsoftbackend.Service.BusinessPackageCatalogService;
 import com.example.valueinsoftbackend.Service.CategoryService;
 import com.example.valueinsoftbackend.util.CustomPair;
@@ -23,13 +25,16 @@ public class CategoryController {
 
     private final CategoryService categoryService;
     private final AuthorizationService authorizationService;
+    private final AuthenticatedEffectiveConfigurationService contexts;
     private final BusinessPackageCatalogService businessPackageCatalogService;
 
     public CategoryController(CategoryService categoryService,
                               AuthorizationService authorizationService,
-                              BusinessPackageCatalogService businessPackageCatalogService) {
+                              BusinessPackageCatalogService businessPackageCatalogService,
+                              AuthenticatedEffectiveConfigurationService contexts) {
         this.categoryService = categoryService;
         this.authorizationService = authorizationService;
+        this.contexts = contexts;
         this.businessPackageCatalogService = businessPackageCatalogService;
     }
 
@@ -50,6 +55,14 @@ public class CategoryController {
     }
 
     @GetMapping("/getCategoryJson/{companyId}/{branchId}")
+    @Deprecated(forRemoval = true)
+    @EndpointOwnership(
+            consumer = EndpointOwnership.Consumer.INTERNAL,
+            owner = "legacy-category-tree-compatibility",
+            capability = "inventory.item.read",
+            dataScope = EndpointOwnership.DataScope.COMPANY_BRANCH,
+            lifecycle = EndpointOwnership.Lifecycle.DEPRECATED
+    )
     public ArrayList<CustomPair> getCategoriesJson(
             @PathVariable @Positive int branchId,
             @PathVariable @Positive int companyId,
@@ -85,7 +98,7 @@ public class CategoryController {
         authorizationService.assertAuthenticatedCapability(
                 principal.getName(),
                 companyId,
-                null,
+                contexts.resolveTenantContextForAuthenticatedUser(principal.getName(), companyId, null).getActiveBranchId(),
                 "inventory.item.read"
         );
         return categoryService.getMainCategories(companyId);
@@ -97,7 +110,7 @@ public class CategoryController {
         authorizationService.assertAuthenticatedCapability(
                 principal.getName(),
                 companyId,
-                null,
+                contexts.resolveTenantContextForAuthenticatedUser(principal.getName(), companyId, null).getActiveBranchId(),
                 "inventory.item.read"
         );
         return businessPackageCatalogService.getAssignedBusinessPackageForTenant(companyId);

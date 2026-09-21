@@ -4,6 +4,7 @@
 
 package com.example.valueinsoftbackend.Controller.DataVisualizationControllers;
 
+import com.example.valueinsoftbackend.Config.EndpointOwnership;
 import com.example.valueinsoftbackend.Model.Request.CompanySalesWindowRequest;
 import com.example.valueinsoftbackend.Model.DataVisualizationModels.DvCompanyChartSalesIncome;
 import com.example.valueinsoftbackend.Service.security.AuthorizationService;
@@ -35,6 +36,14 @@ public class DVSalesCompanyController {
 
 
     @RequestMapping(value = "/salesOfCompany",method = RequestMethod.POST)
+    @Deprecated(forRemoval = true)
+    @EndpointOwnership(
+            consumer = EndpointOwnership.Consumer.INTERNAL,
+            owner = "legacy-company-dashboard-compatibility",
+            capability = "finance.report.read",
+            dataScope = EndpointOwnership.DataScope.COMPANY,
+            lifecycle = EndpointOwnership.Lifecycle.DEPRECATED
+    )
     public List<Map<String, Object>> currentShiftBranchesTotalAndIncome(@Valid @RequestBody CompanySalesWindowRequest body,
                                                                        Principal principal)
     {
@@ -49,6 +58,14 @@ public class DVSalesCompanyController {
 //getShiftTotalAndIncomeOfAllBranchesPerDay
 
     @RequestMapping(value = "/salesOfCompanyPerDay",method = RequestMethod.POST)
+    @Deprecated(forRemoval = true)
+    @EndpointOwnership(
+            consumer = EndpointOwnership.Consumer.INTERNAL,
+            owner = "legacy-company-dashboard-compatibility",
+            capability = "finance.report.read",
+            dataScope = EndpointOwnership.DataScope.COMPANY,
+            lifecycle = EndpointOwnership.Lifecycle.DEPRECATED
+    )
     public List<DvCompanyChartSalesIncome> currentShiftBranchesTotalAndIncomePerDay(@Valid @RequestBody CompanySalesWindowRequest body,
                                                                                     Principal principal)
     {

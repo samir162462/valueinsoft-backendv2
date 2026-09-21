@@ -27,11 +27,11 @@ public class WhatsAppSettingsService {
                     .build();
         }
 
-        String maskedToken = maskToken(encryptionService.decrypt(settings.getAccessTokenEncrypted()));
+        String maskedToken = encryptionService.isAvailable() ? maskToken(encryptionService.decrypt(settings.getAccessTokenEncrypted())) : null;
 
         return WhatsAppSettingsResponse.builder()
                 .companyId(companyId)
-                .enabled(settings.isEnabled())
+                .enabled(settings.isEnabled() && encryptionService.isAvailable())
                 .phoneNumberId(settings.getPhoneNumberId())
                 .businessAccountId(settings.getBusinessAccountId())
                 .defaultCountryCode(settings.getDefaultCountryCode())
@@ -41,14 +41,19 @@ public class WhatsAppSettingsService {
                 .build();
     }
 
+    @org.springframework.transaction.annotation.Transactional
     public WhatsAppSettingsResponse saveSettings(long companyId, WhatsAppSettingsRequest request) {
-        WhatsAppSettings existing = settingsRepository.findByCompanyId(companyId);
+        if (request.isEnabled()) encryptionService.requireAvailable();
+        WhatsAppSettings existing = settingsRepository.findByCompanyIdForUpdate(companyId);
         
         String encryptedToken = null;
         if (request.getAccessToken() != null && !request.getAccessToken().isBlank()) {
             encryptedToken = encryptionService.encrypt(request.getAccessToken());
         } else if (existing != null) {
             encryptedToken = existing.getAccessTokenEncrypted();
+            if (encryptionService.isAvailable() && encryptionService.needsReencryption(encryptedToken)) {
+                encryptedToken = encryptionService.reencrypt(encryptedToken);
+            }
         }
 
         WhatsAppSettings settings = WhatsAppSettings.builder()

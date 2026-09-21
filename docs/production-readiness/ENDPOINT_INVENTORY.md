@@ -20,13 +20,17 @@ annotation records the consumer, owning product surface, required capability,
 data scope, lifecycle, and review status. It is contract metadata, not a
 replacement for runtime service-layer authorization and tenant validation.
 
-The current snapshot schema is version 2. Fourteen subscription, balance,
-top-up, and InstaPay operations now have explicit engineering-reviewed
-ownership and capability metadata; 655 operations remain convention-derived
-and pending manual review. Thirteen of those fourteen reviewed operations are
-linked to a frontend consumer. The legacy
-`POST /appSubscription/AddSubscription` operation still requires a documented
-consumer or formal deprecation decision.
+The current snapshot schema is version 2 and contains 683 runtime operations.
+Thirty-three active operations and four deprecated operations have explicit
+engineering-reviewed ownership metadata; 646 operations remain
+convention-derived and pending manual review. The legacy receipt endpoints and
+`POST /appSubscription/AddSubscription` are now explicitly deprecated and are
+not counted as active frontend-linkage obligations.
+
+Contract tests explicitly enable the full AI controller surface and notification
+stream endpoints while parking notification publishing. This prevents a disabled
+feature profile from silently replacing real routes with catch-all mappings or
+omitting conditionally registered endpoints from the authoritative contract.
 
 The generated inventory is compared byte-for-byte (apart from platform line
 endings) with `src/test/resources/contracts/endpoint-inventory-v1.json`. Any

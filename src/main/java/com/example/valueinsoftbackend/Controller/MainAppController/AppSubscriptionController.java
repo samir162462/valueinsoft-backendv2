@@ -103,11 +103,13 @@ public class AppSubscriptionController {
     }
 
     @RequestMapping(value = "/AddSubscription", method = RequestMethod.POST)
+    @Deprecated(forRemoval = true)
     @EndpointOwnership(
             consumer = EndpointOwnership.Consumer.COMPANY_UI,
             owner = "company-subscription-settings",
             capability = "company.settings.edit",
-            dataScope = EndpointOwnership.DataScope.COMPANY_BRANCH
+            dataScope = EndpointOwnership.DataScope.COMPANY_BRANCH,
+            lifecycle = EndpointOwnership.Lifecycle.DEPRECATED
     )
     public String addSubscription(@Valid @RequestBody CreateSubscriptionRequest appModelSubscription,
                                   Principal principal) {

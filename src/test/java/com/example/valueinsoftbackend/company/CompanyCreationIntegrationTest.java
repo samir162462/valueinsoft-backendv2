@@ -4,6 +4,7 @@ import com.example.valueinsoftbackend.AbstractIntegrationTest;
 import com.example.valueinsoftbackend.DatabaseRequests.DbCompany;
 import com.example.valueinsoftbackend.DatabaseRequests.DbUsers;
 import com.example.valueinsoftbackend.Model.Company;
+import com.example.valueinsoftbackend.Model.Response.BranchCreationResponse;
 import com.example.valueinsoftbackend.Model.User;
 import com.example.valueinsoftbackend.Service.BusinessPackageCatalogService;
 import com.example.valueinsoftbackend.Service.branch.BranchService;
@@ -27,6 +28,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 class CompanyCreationIntegrationTest extends AbstractIntegrationTest {
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.example.valueinsoftbackend.util.JwtUtil jwtUtil;
 
     @MockitoBean
     private DbCompany dbCompany;
@@ -53,7 +56,11 @@ class CompanyCreationIntegrationTest extends AbstractIntegrationTest {
         when(dbCompany.createCompanySchema(eq(1074))).thenReturn(true);
         when(dbCompany.finalizeCompanyProvisioning(eq(1074))).thenReturn(true);
         when(businessPackageCatalogService.resolveBusinessPackageId(eq("retail"))).thenReturn("retail");
-        when(branchService.createBranch(eq(1074), eq("Main Branch"), eq("Egypt"))).thenReturn(1095);
+        // CompanyService calls createFirstBranch, not createBranch. The old stub left the
+        // real call unstubbed, so the @MockitoBean returned null and the service NPE'd
+        // dereferencing it — a 500 that looked like a production bug but was a stale test.
+        when(branchService.createFirstBranch(eq(1074), eq("Main Branch"), eq("Egypt"), eq("owner_user")))
+                .thenReturn(new BranchCreationResponse(1095, true, false, "ACTIVE", "First branch provisioned"));
         when(dbCompany.getCompanyById(eq(1074))).thenReturn(company);
 
         mockMvc.perform(MockMvcRequestBuilders.post("/Company/saveCompany")
@@ -80,18 +87,23 @@ class CompanyCreationIntegrationTest extends AbstractIntegrationTest {
         verify(businessPackageCatalogService).bootstrapTenantForNewCompany(1074, "pro", "retail", "pro", 501);
         verify(dbUsers).updateUserBranch("owner_user", 1095);
         verify(dbCompany).finalizeCompanyProvisioning(1074);
+        // billingRequired=false, so onboarding completes rather than parking the tenant.
+        verify(businessPackageCatalogService).completeTenantOnboardingAfterBilling(1074, 1095);
     }
 
     @Test
+    @org.springframework.security.test.context.support.WithMockUser(username = "existing_owner : Client")
     void shouldCreateCompanyForExistingOwnerAndLegacyBranchMajor() throws Exception {
         User owner = user(502, "existing_owner", "existing@example.com");
-        when(dbUsers.getUserByUserNameOrEmail(eq("existing@example.com"))).thenReturn(owner);
+        when(dbUsers.getUserForUpdate(eq("existing_owner"))).thenReturn(owner);
         when(dbCompany.ownerHasCompany(eq(502))).thenReturn(false);
         when(dbCompany.createCompany(eq("Legacy Company"), eq("basic"), eq(0), eq(502), eq(null), eq("USD")))
                 .thenReturn(2074);
         when(dbCompany.createCompanySchema(eq(2074))).thenReturn(true);
         when(dbCompany.finalizeCompanyProvisioning(eq(2074))).thenReturn(true);
         when(businessPackageCatalogService.mapLegacyBranchMajorToBusinessPackage(eq("mobile"))).thenReturn("mobile-retail");
+        when(branchService.createFirstBranch(eq(2074), eq("Main Branch"), eq("Egypt"), eq("existing_owner")))
+                .thenReturn(new BranchCreationResponse(2095, true, false, "ACTIVE", "First branch provisioned"));
         when(dbCompany.getCompanyById(eq(2074))).thenReturn(company(2074, "Legacy Company"));
 
         mockMvc.perform(MockMvcRequestBuilders.post("/Company/saveCompany")
@@ -102,10 +114,51 @@ class CompanyCreationIntegrationTest extends AbstractIntegrationTest {
                 .andExpect(jsonPath("$.companyName").value("Legacy Company"));
 
         verify(dbUsers).updateRole("public", 502, "Owner");
+        // The point of this test: a legacy `branchMajor` still resolves to a business
+        // package when no explicit `businessPackage` is supplied.
         verify(businessPackageCatalogService).bootstrapTenantForNewCompany(2074, "basic", "mobile-retail", "basic", 502);
-        verify(branchService, never()).createBranch(anyInt(), anyString(), anyString());
-        verify(dbUsers, never()).updateUserBranch(anyString(), anyInt());
+        // Every company now gets a first branch. The previous version of this test asserted
+        // the opposite — it used a two-character branch name ("No") as an opt-out sentinel,
+        // which the service no longer honours; short names are now rejected outright.
+        verify(dbUsers).updateUserBranch("existing_owner", 2095);
         verify(dbCompany).finalizeCompanyProvisioning(2074);
+    }
+
+    @Test
+    @org.springframework.security.test.context.support.WithMockUser(username = "short_branch_owner : Client")
+    void shouldRejectBranchNameShorterThanThreeCharacters() throws Exception {
+        User owner = user(504, "short_branch_owner", "short@example.com");
+        when(dbUsers.getUserForUpdate(eq("short_branch_owner"))).thenReturn(owner);
+        when(dbCompany.ownerHasCompany(eq(504))).thenReturn(false);
+        when(dbCompany.createCompany(eq("Short Branch Co"), eq("basic"), eq(0), eq(504), eq(null), eq("USD")))
+                .thenReturn(3074);
+        when(dbCompany.createCompanySchema(eq(3074))).thenReturn(true);
+        when(businessPackageCatalogService.mapLegacyBranchMajorToBusinessPackage(eq("mobile"))).thenReturn("mobile-retail");
+
+        String payload = """
+                {
+                  "companyName": " Short Branch Co ",
+                  "branchName": "No",
+                  "plan": " basic ",
+                  "establishPrice": 0,
+                  "ownerName": "Short Owner",
+                  "ownerEmail": "short@example.com",
+                  "currency": " USD ",
+                  "branchMajor": "mobile"
+                }
+                """;
+
+        mockMvc.perform(MockMvcRequestBuilders.post("/Company/saveCompany")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("BRANCH_NAME_INVALID"));
+
+        verify(branchService, never()).createFirstBranch(anyInt(), anyString(), anyString(), anyString());
+        verify(dbUsers, never()).updateUserBranch(anyString(), anyInt());
+        // The rejection lands after the company row and schema already exist, so the
+        // transaction has to roll them back. Worth knowing if that ever stops being true.
+        verify(dbCompany, never()).finalizeCompanyProvisioning(anyInt());
     }
 
     @Test
@@ -159,9 +212,10 @@ class CompanyCreationIntegrationTest extends AbstractIntegrationTest {
     }
 
     @Test
+    @org.springframework.security.test.context.support.WithMockUser(username = "existing_owner : Client")
     void shouldRejectOwnerThatAlreadyHasCompany() throws Exception {
         User owner = user(503, "existing_owner", "existing@example.com");
-        when(dbUsers.getUserByUserNameOrEmail(eq("existing@example.com"))).thenReturn(owner);
+        when(dbUsers.getUserForUpdate(eq("existing_owner"))).thenReturn(owner);
         when(dbCompany.ownerHasCompany(eq(503))).thenReturn(true);
 
         mockMvc.perform(MockMvcRequestBuilders.post("/Company/saveCompany")
@@ -175,6 +229,38 @@ class CompanyCreationIntegrationTest extends AbstractIntegrationTest {
         verify(businessPackageCatalogService, never()).bootstrapTenantForNewCompany(anyInt(), anyString(), anyString(), anyString(), anyInt());
     }
 
+    @Test
+    void anonymousExistingOwnerCannotBePromoted() throws Exception {
+        mockMvc.perform(MockMvcRequestBuilders.post("/Company/saveCompany")
+                .contentType(MediaType.APPLICATION_JSON).content(existingOwnerPayload()))
+                .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("OWNER_AUTHENTICATION_REQUIRED"));
+        org.mockito.Mockito.verifyNoInteractions(dbUsers, dbCompany, branchService, businessPackageCatalogService);
+    }
+
+    @Test
+    @org.springframework.security.test.context.support.WithMockUser(username = "attacker : Client")
+    void anotherAuthenticatedAccountCannotPromoteTheNamedOwner() throws Exception {
+        when(dbUsers.getUserForUpdate("attacker")).thenReturn(user(800, "attacker", "attacker@example.com"));
+        mockMvc.perform(MockMvcRequestBuilders.post("/Company/saveCompany")
+                .contentType(MediaType.APPLICATION_JSON).content(existingOwnerPayload()))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("OWNER_IDENTITY_MISMATCH"));
+        org.mockito.Mockito.verifyNoInteractions(dbCompany, branchService, businessPackageCatalogService);
+        verify(dbUsers, never()).updateRole(anyString(), anyInt(), anyString());
+        verify(dbUsers, never()).updateUserBranch(anyString(), anyInt());
+    }
+    @Test
+    void realBearerAuthenticationStillCannotSelectAnotherAccount() throws Exception {
+        User attacker = user(800, "attacker", "attacker@example.com");
+        when(dbUsers.getUserForAuthentication("attacker")).thenReturn(attacker);
+        when(dbUsers.getUserForUpdate("attacker")).thenReturn(attacker);
+        var details = new com.example.valueinsoftbackend.SecurityPack.AccountUserDetails(attacker, java.util.List.of());
+        String token = jwtUtil.generateToken(details);
+        mockMvc.perform(MockMvcRequestBuilders.post("/Company/saveCompany")
+                .header("Authorization", "Bearer " + token)
+                .contentType(MediaType.APPLICATION_JSON).content(existingOwnerPayload()))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("OWNER_IDENTITY_MISMATCH"));
+        org.mockito.Mockito.verifyNoInteractions(dbCompany, branchService, businessPackageCatalogService);
+    }
     private String newOwnerPayload() {
         return """
                 {
@@ -204,7 +290,7 @@ class CompanyCreationIntegrationTest extends AbstractIntegrationTest {
         return """
                 {
                   "companyName": " Legacy Company ",
-                  "branchName": "No",
+                  "branchName": " Main Branch ",
                   "plan": " basic ",
                   "establishPrice": 0,
                   "ownerName": "Existing Owner",

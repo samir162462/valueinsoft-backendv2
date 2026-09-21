@@ -59,12 +59,13 @@ public class JwtUtil {
                 .getPayload();
     }
 
-    private Boolean isTokenExpired(String token) {
-        return extractExpiration(token).before(new Date());
-    }
-
     public String generateToken(UserDetails userDetails) {
+        if (!(userDetails instanceof com.example.valueinsoftbackend.SecurityPack.AccountUserDetails account)) {
+            throw new IllegalArgumentException("Account credential state is required");
+        }
         Map<String, Object> claims = new HashMap<>();
+        claims.put("credential_version", account.getCredentialVersion());
+        claims.put("user_id", account.getUserId());
         return createToken(claims, userDetails.getUsername());
     }
 
@@ -79,7 +80,13 @@ public class JwtUtil {
     }
 
     public Boolean validateToken(String token, UserDetails userDetails) {
-        final String username = extractUsername(token);
-        return username.equals(userDetails.getUsername()) && !isTokenExpired(token);
+        if (!(userDetails instanceof com.example.valueinsoftbackend.SecurityPack.AccountUserDetails account)) return false;
+        Claims claims = extractAllClaims(token);
+        Long version = claims.get("credential_version", Long.class);
+        Integer userId = claims.get("user_id", Integer.class);
+        return version != null && userId != null
+                && version == account.getCredentialVersion() && userId == account.getUserId()
+                && account.getUsername().equals(claims.getSubject())
+                && claims.getExpiration() != null && claims.getExpiration().after(new Date());
     }
 }

@@ -1,5 +1,6 @@
 package com.example.valueinsoftbackend.Controller;
 
+import com.example.valueinsoftbackend.Config.EndpointOwnership;
 import com.example.valueinsoftbackend.Model.Finance.FinancePostingRequestItem;
 import com.example.valueinsoftbackend.Model.Finance.FinancePostingRequestProcessResponse;
 import com.example.valueinsoftbackend.Model.Request.Finance.FinancePostingRequestCreateRequest;
@@ -32,6 +33,12 @@ public class FinancePostingRequestController {
     }
 
     @PostMapping
+    @EndpointOwnership(
+            consumer = EndpointOwnership.Consumer.COMPANY_UI,
+            owner = "finance-posting-requests",
+            capability = "finance.entry.create",
+            dataScope = EndpointOwnership.DataScope.COMPANY_BRANCH
+    )
     public FinancePostingRequestItem createPostingRequest(Principal principal,
                                                           @Valid @RequestBody FinancePostingRequestCreateRequest request) {
         return financePostingRequestService.createPostingRequestForAuthenticatedUser(

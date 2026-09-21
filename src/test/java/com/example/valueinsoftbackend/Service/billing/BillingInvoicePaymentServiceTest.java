@@ -1,6 +1,7 @@
 package com.example.valueinsoftbackend.Service.billing;
 
 import com.example.valueinsoftbackend.DatabaseRequests.DbBillingWriteModels;
+import com.example.valueinsoftbackend.ExceptionPack.ApiException;
 import com.example.valueinsoftbackend.Model.Billing.BillingBalanceSettlementSnapshot;
 import com.example.valueinsoftbackend.Model.Billing.BillingInvoicePaymentContext;
 import com.example.valueinsoftbackend.Model.Billing.BillingPaymentAttemptSnapshot;
@@ -18,6 +19,7 @@ import java.math.BigDecimal;
 import java.time.Instant;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -101,6 +103,32 @@ class BillingInvoicePaymentServiceTest {
                 anyString()
         );
         verify(paymentProviderResolver, never()).getActiveProvider();
+    }
+
+    @Test
+    void userBalanceSettlementRequiresAnOperatorReason() {
+        ApiException exception = assertThrows(ApiException.class, () -> service.settleFromBalance(
+                900L,
+                new BillingPaymentInitiationRequest("key-900", false, "no"),
+                "billing.operator"));
+
+        assertEquals("BILLING_SETTLEMENT_REASON_REQUIRED", exception.getCode());
+    }
+
+    @Test
+    void userBalanceSettlementPropagatesTheOperatorToFinancePosting() {
+        when(dbBillingWriteModels.lockInvoicePaymentContext(900L)).thenReturn(context("open", "500.00", "0.00", "700.00"));
+        stubBalanceInsertIds();
+
+        BillingPaymentInitiationResponse response = service.settleFromBalance(
+                900L,
+                new BillingPaymentInitiationRequest("key-900", false, "Apply approved company credit"),
+                "billing.operator");
+
+        assertEquals("PAID_FROM_BALANCE", response.getStatus());
+        verify(financeOperationalPostingService).enqueueBillingBalanceSettlement(
+                eq(10), eq(55), eq(900L), eq(21L), eq(22L), eq(new BigDecimal("500.00")),
+                eq("EGP"), any(), eq("billing.operator"));
     }
 
     @Test

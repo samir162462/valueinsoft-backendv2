@@ -1,55 +1,41 @@
-# Continuous integration for the ValueINSoft backend.
-#
-# WHY THIS EXISTS
-# The repository had no CI. Unit tests ran only when someone remembered, and
-# the Postgres-tagged suites — the ones that execute every report definition
-# against a real schema and prove tenant scope containment — were excluded from
-# the default build by `surefire.excludedGroups=postgres` in pom.xml, so they
-# effectively never ran at all.
-#
-# That matters most for reporting: a report definition is hand-written SQL in a
-# migration. A bad column name compiles fine, passes review, and fails the
-# first time a customer opens that one report. ReportDefinitionExecutionIT
-# catches it — but only if something runs it.
-#
-# This workflow runs tests only. It does not build images or deploy; deployment
-# stays wherever it is configured today.
-
+# Tests only; no deployment. Required resource suites must execute without skips.
 name: CI
-
 on:
   push:
     branches: ['**']
   pull_request:
   workflow_dispatch:
-
 concurrency:
-  # A new push supersedes an in-flight run on the same ref. Integration tests
-  # start real containers, so leaving stale runs going wastes minutes.
   group: ci-${{ github.ref }}
   cancel-in-progress: true
-
 jobs:
   backend-unit:
-    name: Backend · unit tests
+    name: Backend unit tests
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-
-      - name: Set up JDK 21
-        uses: actions/setup-java@v4
+      - uses: actions/setup-java@v4
         with:
           java-version: '21'
           distribution: temurin
           cache: maven
-
-      # Excludes the postgres group by default (pom.xml). Fast feedback:
-      # compiler safety, transaction boundary and PDF rendering all live here.
-      - name: Run unit tests
+      - name: Verify required suite inventory and report gate
+        run: |
+          python3 -m unittest discover -s scripts -p 'test_*.py'
+          python3 scripts/verify_test_reports.py --group postgres --inventory-only
+      - name: Run default tests
         run: mvn -B --no-transfer-progress test
-
+      - name: Upload unit reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-reports
+          path: target/surefire-reports/
+          retention-days: 14
+          if-no-files-found: error
       - name: Upload API contract evidence
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: api-contracts
@@ -58,35 +44,97 @@ jobs:
             target/production-readiness/openapi.json
           retention-days: 30
           if-no-files-found: error
-
   backend-integration:
-    name: Backend · Postgres integration tests
+    name: Backend PostgreSQL container tests
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
-
-      - name: Set up JDK 21
-        uses: actions/setup-java@v4
+      - uses: actions/setup-java@v4
         with:
           java-version: '21'
           distribution: temurin
           cache: maven
-
-      # Docker is preinstalled on ubuntu-latest, which is what Testcontainers
-      # needs. Clearing surefire.excludedGroups re-enables the postgres group
-      # that the default build deliberately skips on developer machines.
-      - name: Run Testcontainers suites
-        run: >
-          mvn -B --no-transfer-progress test
-          -Dsurefire.excludedGroups=
-          -Dgroups=postgres
-
-      - name: Upload surefire reports
+      - name: Require a working Docker engine
+        run: docker info
+      - name: Run all PostgreSQL Test and IT suites
+        run: mvn -B --no-transfer-progress test -Dsurefire.excludedGroups= -Dgroups=postgres
+      - name: Require every container suite to pass without skips
+        if: always()
+        run: python3 scripts/verify_test_reports.py --group postgres
+      - name: Upload container reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: surefire-reports
+          name: postgres-test-reports
           path: target/surefire-reports/
-          retention-days: 7
-          if-no-files-found: ignore
+          retention-days: 14
+          if-no-files-found: error
+  backend-external:
+    name: Disposable services (${{ matrix.suite }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        suite:
+          - com.example.valueinsoftbackend.customerbehavior.repository.CustomerBehaviorRepositoryPostgresEquivalenceTest
+          - com.example.valueinsoftbackend.notification.NotificationPhase2ExternalPostgresIT
+          - com.example.valueinsoftbackend.notification.NotificationPhase3ExternalPostgresIT
+          - com.example.valueinsoftbackend.notification.NotificationPhase2ExternalRedisIT
+          - com.example.valueinsoftbackend.migration.FlywayLocalPostgresSmokeTest
+    # Each matrix entry receives fresh services. No application database or Redis fallback.
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_DB: notif_ci
+          POSTGRES_USER: vls
+          POSTGRES_PASSWORD: ci-disposable-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U vls -d notif_ci"
+          --health-interval 10s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s --health-timeout 5s --health-retries 10
+    env:
+      VLS_NOTIFICATION_PHASE2_DB_URL: jdbc:postgresql://localhost:5432/notif_ci
+      VLS_NOTIFICATION_PHASE2_DB_USER: vls
+      VLS_NOTIFICATION_PHASE2_DB_PASSWORD: ci-disposable-only
+      VLS_NOTIFICATION_PHASE3_DB_URL: jdbc:postgresql://localhost:5432/notif_ci
+      VLS_NOTIFICATION_PHASE3_DB_USER: vls
+      VLS_NOTIFICATION_PHASE3_DB_PASSWORD: ci-disposable-only
+      VLS_NOTIFICATION_REDIS_HOST: localhost
+      VLS_NOTIFICATION_REDIS_PORT: '6379'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: temurin
+          cache: maven
+      - name: Run suite against isolated services
+        run: >-
+          mvn -B --no-transfer-progress test
+          -Dsurefire.excludedGroups= -Dgroups=external-services
+          -Dtest=${{ matrix.suite }}
+          -Dvls.local.postgres.url=jdbc:postgresql://localhost:5432/notif_ci
+          -Dvls.local.postgres.user=vls
+          -Dvls.local.postgres.password=ci-disposable-only
+      - name: Require matrix suite to pass without skips
+        if: always()
+        run: python3 scripts/verify_test_reports.py --group external-services --suite '${{ matrix.suite }}'
+      - name: Upload external-service reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: external-${{ matrix.suite }}
+          path: target/surefire-reports/
+          retention-days: 14
+          if-no-files-found: error

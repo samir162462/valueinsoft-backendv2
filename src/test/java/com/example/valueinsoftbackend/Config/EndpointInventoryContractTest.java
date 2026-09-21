@@ -10,6 +10,7 @@ import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.servlet.mvc.method.RequestMappingInfo;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
+import org.springframework.test.context.TestPropertySource;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -23,7 +24,6 @@ import java.util.Locale;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -31,6 +31,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * effective mappings. Ownership is initially convention-derived and explicitly
  * marked pending until each operation is confirmed in the ownership matrix.
  */
+@TestPropertySource(properties = {
+        "vls.ai.enabled=true",
+        "valueinsoft.notification.enabled=true",
+        "valueinsoft.notification.control.module=false",
+        "valueinsoft.notification.control.publish=false"
+})
 class EndpointInventoryContractTest extends AbstractIntegrationTest {
 
     private static final Path OUTPUT = Path.of("target", "production-readiness", "endpoint-inventory.json");
@@ -119,6 +125,14 @@ class EndpointInventoryContractTest extends AbstractIntegrationTest {
                 Files.isRegularFile(BASELINE),
                 "Missing versioned endpoint contract baseline. Generate it intentionally with -D"
                         + UPDATE_PROPERTY + "=true"
+        );
+
+        String baselineContract = Files.readString(BASELINE, StandardCharsets.UTF_8);
+        assertTrue(
+                normalizeLineEndings(baselineContract).equals(normalizeLineEndings(contract)),
+                "Runtime endpoint inventory differs from the reviewed baseline. "
+                        + "Review target/production-readiness/endpoint-inventory.json, then regenerate "
+                        + "intentionally with -D" + UPDATE_PROPERTY + "=true"
         );
 
     }

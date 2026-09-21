@@ -1,5 +1,6 @@
 package com.example.valueinsoftbackend.Controller;
 
+import com.example.valueinsoftbackend.Config.EndpointOwnership;
 import com.example.valueinsoftbackend.Model.InventoryImport.ProductImportConfirmRequest;
 import com.example.valueinsoftbackend.Model.InventoryImport.ProductImportConfirmResponse;
 import com.example.valueinsoftbackend.Model.InventoryImport.ProductImportBatchSummaryResponse;
@@ -65,6 +66,7 @@ public class InventoryProductImportController {
     }
 
     @GetMapping("/template")
+    @EndpointOwnership(consumer = EndpointOwnership.Consumer.BRANCH_UI, owner = "inventory-product-import", capability = "inventory.item.read", dataScope = EndpointOwnership.DataScope.COMPANY_BRANCH)
     public ResponseEntity<byte[]> downloadTemplate(Principal principal,
                                                    @RequestParam @Positive Integer companyId,
                                                    @RequestParam @Positive Integer branchId,
@@ -92,6 +94,7 @@ public class InventoryProductImportController {
     }
 
     @PostMapping(value = "/validate", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @EndpointOwnership(consumer = EndpointOwnership.Consumer.BRANCH_UI, owner = "inventory-product-import", capability = "inventory.item.create", dataScope = EndpointOwnership.DataScope.COMPANY_BRANCH)
     public ProductImportValidateResponse validateImport(Principal principal,
                                                         @RequestParam @Positive Integer companyId,
                                                         @RequestParam @Positive Integer branchId,
@@ -108,6 +111,7 @@ public class InventoryProductImportController {
     }
 
     @GetMapping("/{batchId}/rows")
+    @EndpointOwnership(consumer = EndpointOwnership.Consumer.BRANCH_UI, owner = "inventory-product-import", capability = "inventory.item.read", dataScope = EndpointOwnership.DataScope.COMPANY_BRANCH)
     public ProductImportRowsPageResponse previewRows(Principal principal,
                                                      @RequestParam @Positive Integer companyId,
                                                      @RequestParam @Positive Integer branchId,
@@ -126,6 +130,7 @@ public class InventoryProductImportController {
     }
 
     @GetMapping("/history")
+    @EndpointOwnership(consumer = EndpointOwnership.Consumer.BRANCH_UI, owner = "inventory-product-import", capability = "inventory.item.read", dataScope = EndpointOwnership.DataScope.COMPANY_BRANCH)
     public ProductImportHistoryResponse history(Principal principal,
                                                 @RequestParam @Positive Integer companyId,
                                                 @RequestParam @Positive Integer branchId,
@@ -142,6 +147,7 @@ public class InventoryProductImportController {
     }
 
     @GetMapping("/{batchId}/summary")
+    @EndpointOwnership(consumer = EndpointOwnership.Consumer.BRANCH_UI, owner = "inventory-product-import", capability = "inventory.item.read", dataScope = EndpointOwnership.DataScope.COMPANY_BRANCH)
     public ProductImportBatchSummaryResponse batchSummary(Principal principal,
                                                           @RequestParam @Positive Integer companyId,
                                                           @RequestParam @Positive Integer branchId,
@@ -164,6 +170,7 @@ public class InventoryProductImportController {
     }
 
     @PostMapping("/{batchId}/confirm")
+    @EndpointOwnership(consumer = EndpointOwnership.Consumer.BRANCH_UI, owner = "inventory-product-import", capability = "inventory.draft.submit", dataScope = EndpointOwnership.DataScope.COMPANY_BRANCH)
     public InventoryDraftModels.DraftResponse confirmImport(Principal principal,
                                                       @RequestParam @Positive Integer companyId,
                                                       @RequestParam @Positive Integer branchId,
@@ -180,6 +187,7 @@ public class InventoryProductImportController {
     }
 
     @GetMapping("/{batchId}/errors.csv")
+    @EndpointOwnership(consumer = EndpointOwnership.Consumer.BRANCH_UI, owner = "inventory-product-import", capability = "inventory.item.read", dataScope = EndpointOwnership.DataScope.COMPANY_BRANCH)
     public ResponseEntity<StreamingResponseBody> downloadErrorReport(Principal principal,
                                                       @RequestParam @Positive Integer companyId,
                                                       @RequestParam @Positive Integer branchId,

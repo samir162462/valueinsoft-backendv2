@@ -55,6 +55,7 @@ class AuthorizationServiceTest {
 
     @Test
     void assertAuthenticatedCapabilityAllowsOwnerOnlyAfterTenantMembershipResolved() {
+        when(authenticatedEffectiveConfigurationService.isAuthenticatedCompanyOwner("sam : Owner", 7, 3)).thenReturn(true);
         // P0-1 fix: the Owner grant must be preceded by a tenant/branch membership
         // resolution. When membership resolves successfully, the owner is allowed.
         when(authenticatedEffectiveConfigurationService.getEffectiveCapabilitiesForAuthenticatedUser(

@@ -1,5 +1,6 @@
 package com.example.valueinsoftbackend.Controller;
 
+import com.example.valueinsoftbackend.Config.EndpointOwnership;
 import com.example.valueinsoftbackend.Model.InventoryAudit.InventoryAuditPageResponse;
 import com.example.valueinsoftbackend.Model.InventoryAudit.InventoryAuditAiAnalysisResponse;
 import com.example.valueinsoftbackend.Model.Request.InventoryAudit.InventoryAuditSearchRequest;
@@ -40,6 +41,7 @@ public class InventoryAuditController {
     }
 
     @PostMapping("/search")
+    @EndpointOwnership(consumer = EndpointOwnership.Consumer.BRANCH_UI, owner = "inventory-audit", capability = "inventory.item.read", dataScope = EndpointOwnership.DataScope.COMPANY_BRANCH)
     public InventoryAuditPageResponse search(Principal principal,
                                              @Valid @RequestBody InventoryAuditSearchRequest request) {
         return inventoryAuditService.search(principal.getName(), request);

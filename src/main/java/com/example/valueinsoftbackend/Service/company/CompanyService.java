@@ -79,8 +79,8 @@ public class CompanyService {
             CacheConfig.CATEGORY_PAIRS,
             CacheConfig.MAIN_MAJORS
     }, allEntries = true)
-    public Company createCompany(CreateCompanyRequest request) {
-        User owner = resolveOrCreateOwner(request);
+    public Company createCompany(CreateCompanyRequest request, String authenticatedName) {
+        User owner = resolveOrCreateOwner(request, authenticatedName);
         if (owner == null) {
             throw new ApiException(HttpStatus.NOT_FOUND, "OWNER_NOT_FOUND", "Owner user not found");
         }
@@ -175,7 +175,7 @@ public class CompanyService {
         return value == null ? null : value.trim();
     }
 
-    private User resolveOrCreateOwner(CreateCompanyRequest request) {
+    private User resolveOrCreateOwner(CreateCompanyRequest request, String authenticatedName) {
         CreateCompanyRequest.OwnerUserRequest ownerUser = request.getOwnerUser();
         if (ownerUser != null) {
             String userName = normalize(ownerUser.getUserName());
@@ -201,11 +201,29 @@ public class CompanyService {
             return dbUsers.getUser(userName);
         }
 
-        String ownerLookup = normalize(request.getOwnerEmail());
-        if (ownerLookup.isEmpty()) {
-            ownerLookup = normalize(request.getOwnerName());
+        if (authenticatedName == null || authenticatedName.isBlank()) {
+            throw new ApiException(HttpStatus.UNAUTHORIZED, "OWNER_AUTHENTICATION_REQUIRED",
+                    "Sign in before creating a company for an existing account");
         }
-        return dbUsers.getUserByUserNameOrEmail(ownerLookup);
+        String userName = authenticatedName.split(" : ", 2)[0];
+        // Serialize duplicate onboarding attempts on the authenticated account row.
+        User owner = dbUsers.getUserForUpdate(userName);
+        if (owner == null) {
+            throw new ApiException(HttpStatus.UNAUTHORIZED, "OWNER_AUTHENTICATION_REQUIRED", "Authenticated account not found");
+        }
+        String email = normalize(request.getOwnerEmail());
+        boolean matches = email.isEmpty()
+                ? normalize(request.getOwnerName()).equals(owner.getUserName())
+                : email.equalsIgnoreCase(owner.getEmail());
+        if (!matches) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "OWNER_IDENTITY_MISMATCH",
+                    "Company owner must be the authenticated account");
+        }
+        if (owner.getBranchId() > 0 || dbUsers.hasActiveTenantAssignment(owner.getUserId())) {
+            throw new ApiException(HttpStatus.CONFLICT, "OWNER_ALREADY_ASSIGNED",
+                    "Existing tenant membership requires an authorized transfer workflow");
+        }
+        return owner;
     }
 
     private String resolveBusinessPackageId(CreateCompanyRequest request) {

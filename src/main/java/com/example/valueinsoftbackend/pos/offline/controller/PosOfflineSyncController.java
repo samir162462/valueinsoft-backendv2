@@ -1,5 +1,6 @@
 package com.example.valueinsoftbackend.pos.offline.controller;
 
+import com.example.valueinsoftbackend.Config.EndpointOwnership;
 import com.example.valueinsoftbackend.ExceptionPack.ApiException;
 import com.example.valueinsoftbackend.Service.security.AuthorizationService;
 import com.example.valueinsoftbackend.pos.offline.dto.request.DeviceHeartbeatRequest;
@@ -103,6 +104,7 @@ public class PosOfflineSyncController {
     }
 
     @GetMapping("/offline-sync/status/{batchId}")
+    @EndpointOwnership(consumer = EndpointOwnership.Consumer.BRANCH_UI, owner = "pos-offline-sync", capability = "pos.offline.status", dataScope = EndpointOwnership.DataScope.COMPANY_BRANCH)
     public ResponseEntity<SyncStatusResponse> getSyncStatus(
             @RequestParam @Positive Long companyId,
             @RequestParam @Positive Long branchId,
@@ -123,6 +125,7 @@ public class PosOfflineSyncController {
     }
 
     @GetMapping("/offline-sync/errors/{batchId}")
+    @EndpointOwnership(consumer = EndpointOwnership.Consumer.BRANCH_UI, owner = "pos-offline-sync", capability = "pos.offline.errors", dataScope = EndpointOwnership.DataScope.COMPANY_BRANCH)
     public ResponseEntity<SyncErrorListResponse> getSyncErrors(
             @RequestParam @Positive Long companyId,
             @RequestParam @Positive Long branchId,
@@ -135,6 +138,7 @@ public class PosOfflineSyncController {
     }
 
     @PostMapping("/offline-sync/retry/{offlineOrderImportId}")
+    @EndpointOwnership(consumer = EndpointOwnership.Consumer.BRANCH_UI, owner = "pos-offline-sync", capability = "pos.offline.retry", dataScope = EndpointOwnership.DataScope.COMPANY_BRANCH)
     public ResponseEntity<OfflineRetryResultResponse> retryOfflineOrder(
             @RequestParam @Positive Long companyId,
             @RequestParam @Positive Long branchId,

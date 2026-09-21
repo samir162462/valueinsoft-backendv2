@@ -10,9 +10,11 @@ import com.example.valueinsoftbackend.Model.Company;
 import com.example.valueinsoftbackend.Model.Request.AdminResetPasswordRequest;
 import com.example.valueinsoftbackend.Model.Request.ResetPasswordRequest;
 import com.example.valueinsoftbackend.Model.Request.SaveUserRequest;
+import com.example.valueinsoftbackend.Model.Request.PublicRegistrationRequest;
 import com.example.valueinsoftbackend.Model.Request.UpdateUserImageRequest;
 import com.example.valueinsoftbackend.Model.Response.UserPerformanceResponse;
 import com.example.valueinsoftbackend.Model.User;
+import com.example.valueinsoftbackend.Model.Response.UserResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.http.HttpStatus;
@@ -44,22 +46,22 @@ public class UserController {
     @Operation(summary = "Get user profile by ID", description = "Retrieves the full profile of a user given their numeric ID.")
     @RequestMapping(value = "/getUser", method = RequestMethod.GET)
     @ResponseBody
-    public User getPersonsByNames(@RequestParam("id") String id, Principal principal) {
+    public UserResponse getPersonsByNames(@RequestParam("id") String id, Principal principal) {
         authorizationService.assertSelfCapability(
                 principal.getName(),
                 id,
                 "profile.self.read"
         );
-        User user = dbUsers.getUser(id);
+        User user = dbUsers.getUserDetails(id);
         if (user == null) {
             throw new ApiException(HttpStatus.NOT_FOUND, "USER_NOT_FOUND", "User not found!");
         }
-        return user;
+        return UserResponse.from(user);
     }
 
     @RequestMapping(value = "/getUserDetails/{userName}", method = RequestMethod.GET)
     @ResponseBody
-    public User getUserByName(@PathVariable("userName") String userName, Principal principal) {
+    public UserResponse getUserByName(@PathVariable("userName") String userName, Principal principal) {
         authorizationService.assertSelfCapability(
                 principal.getName(),
                 userName,
@@ -69,12 +71,12 @@ public class UserController {
         if (user == null) {
             throw new ApiException(HttpStatus.NOT_FOUND, "USER_NOT_FOUND", "User not found!");
         }
-        return user;
+        return UserResponse.from(user);
     }
 
     @RequestMapping(value = "/{companyId}/{branchId}/getAllUsers", method = RequestMethod.GET)
     @ResponseBody
-    public ArrayList<User> getAllUsers(@PathVariable("branchId") int branchId,
+    public java.util.List<UserResponse> getAllUsers(@PathVariable("branchId") int branchId,
                                        @PathVariable("companyId") int companyId,
                                        Principal principal) {
         authorizationService.assertAuthenticatedCapability(
@@ -83,12 +85,12 @@ public class UserController {
                 branchId,
                 "users.account.read"
         );
-        return (ArrayList<User>) dbUsers.getAllUsers(branchId);
+        return dbUsers.getAllUsers(branchId).stream().map(UserResponse::from).toList();
     }
 
     @RequestMapping(value = "/{companyId}/{branchId}/searchUsers/{name}", method = RequestMethod.GET)
     @ResponseBody
-    public ArrayList<User> searchUsers(@PathVariable("branchId") int branchId,
+    public java.util.List<UserResponse> searchUsers(@PathVariable("branchId") int branchId,
                                        @PathVariable("companyId") int companyId,
                                        @PathVariable("name") String name,
                                        Principal principal) {
@@ -98,7 +100,7 @@ public class UserController {
                 branchId,
                 "users.account.read"
         );
-        return (ArrayList<User>) dbUsers.searchUsersByName(name, branchId);
+        return dbUsers.searchUsersByName(name, branchId).stream().map(UserResponse::from).toList();
     }
 
     @RequestMapping(value = "/checkUserEmail/{Email}", method = RequestMethod.GET)
@@ -198,8 +200,10 @@ public class UserController {
             capability = "anonymous.account.register",
             dataScope = EndpointOwnership.DataScope.PUBLIC
     )
-    public ResponseEntity<Object> saveNewUser(@Valid @RequestBody SaveUserRequest requestBody) {
-        String answer = saveUserInternal(requestBody);
+    public ResponseEntity<Object> saveNewUser(@Valid @RequestBody PublicRegistrationRequest requestBody) {
+        String answer = dbUsers.addUser(requestBody.userName(), requestBody.userPassword(),
+                requestBody.email(), "Client", requestBody.firstName(), requestBody.lastName(),
+                requestBody.gender(), requestBody.userPhone(), 0, requestBody.imgFile());
         return ResponseEntity.status(HttpStatus.CREATED).body(answer);
     }
 
@@ -220,11 +224,9 @@ public class UserController {
     public ResponseEntity<String> resetPassword(@PathVariable String userName,
                                                 Principal principal,
                                                 @Valid @RequestBody ResetPasswordRequest requestBody) {
-        authorizationService.assertSelfCapability(
-                principal.getName(),
-                userName,
-                "profile.self.edit"
-        );
+        if (principal == null || !userName.equals(principal.getName().split(" : ", 2)[0])) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "SELF_ACCESS_REQUIRED", "You may only change your own password");
+        }
         String answer = dbUsers.updateUserPassword(
                 userName,
                 requestBody.getOldPassword(),

@@ -78,6 +78,14 @@ public class BillingInvoicePaymentService {
         return initiatePayment(billingInvoiceId, request, false, "System");
     }
 
+    @Transactional
+    public BillingPaymentInitiationResponse settleFromBalance(long billingInvoiceId,
+                                                              BillingPaymentInitiationRequest request,
+                                                              String actorUserName) {
+        requireOperatorReason(request);
+        return initiatePayment(billingInvoiceId, request, false, actorUserName);
+    }
+
     private BillingPaymentInitiationResponse initiatePayment(long billingInvoiceId,
                                                              BillingPaymentInitiationRequest request,
                                                              boolean allowCheckoutFallback,
@@ -123,12 +131,17 @@ public class BillingInvoicePaymentService {
         BigDecimal availableBalance = amount(context.getAvailableBalance());
 
         if (balanceAppliedAmount.compareTo(ZERO) > 0) {
-            settlementIds = applyBalanceSettlement(context, balanceAppliedAmount, idempotencyKey);
+            settlementIds = applyBalanceSettlement(
+                    context,
+                    balanceAppliedAmount,
+                    idempotencyKey,
+                    actorUserName,
+                    request == null ? null : request.getReason());
             paidAmount = paidAmount.add(balanceAppliedAmount);
             remainingDueAmount = dueAmount.subtract(balanceAppliedAmount).max(ZERO);
             availableBalance = availableBalance.subtract(balanceAppliedAmount).max(ZERO);
             updateInvoiceAfterSettlement(context, paidAmount, remainingDueAmount);
-            enqueueInternalBalancePosting(context, settlementIds, balanceAppliedAmount);
+            enqueueInternalBalancePosting(context, settlementIds, balanceAppliedAmount, actorUserName);
         }
 
         if (remainingDueAmount.compareTo(ZERO) == 0) {
@@ -194,11 +207,16 @@ public class BillingInvoicePaymentService {
 
     private SettlementIds applyBalanceSettlement(BillingInvoicePaymentContext context,
                                                  BigDecimal amount,
-                                                 String idempotencyKey) {
+                                                 String idempotencyKey,
+                                                 String actorUserName,
+                                                 String reason) {
         BigDecimal balanceBefore = amount(context.getAvailableBalance());
         BigDecimal balanceAfter = balanceBefore.subtract(amount).max(ZERO);
         String currencyCode = normalizeCurrency(context.getCurrencyCode());
-        String metadataJson = "{\"source\":\"billing_balance_first\",\"billingInvoiceId\":" + context.getBillingInvoiceId() + "}";
+        String metadataJson = "{\"source\":\"billing_balance_first\",\"billingInvoiceId\":"
+                + context.getBillingInvoiceId()
+                + ",\"actorUserName\":\"" + escapeJson(actorUserName)
+                + "\",\"reason\":\"" + escapeJson(reason) + "\"}";
 
         dbBillingWriteModels.updateBillingAccountAvailableBalance(context.getBillingAccountId(), balanceAfter);
         long ledgerId = dbBillingWriteModels.createBillingAccountLedgerEntry(
@@ -216,7 +234,8 @@ public class BillingInvoicePaymentService {
                 null,
                 null,
                 null,
-                "Applied account balance to invoice " + context.getBillingInvoiceId(),
+                "Applied account balance to invoice " + context.getBillingInvoiceId()
+                        + " by " + actorUserName + (reason == null ? "" : ": " + reason),
                 metadataJson
         );
         long paymentId = dbBillingWriteModels.createBillingPayment(
@@ -242,7 +261,8 @@ public class BillingInvoicePaymentService {
 
     private void enqueueInternalBalancePosting(BillingInvoicePaymentContext context,
                                                SettlementIds settlementIds,
-                                               BigDecimal amount) {
+                                               BigDecimal amount,
+                                               String actorUserName) {
         if (settlementIds.paymentId() == null || settlementIds.allocationId() == null) {
             return;
         }
@@ -255,8 +275,15 @@ public class BillingInvoicePaymentService {
                 amount,
                 normalizeCurrency(context.getCurrencyCode()),
                 new Timestamp(System.currentTimeMillis()),
-                "system"
+                normalizeSettlementActor(actorUserName)
         );
+    }
+
+    private String normalizeSettlementActor(String actorUserName) {
+        if (actorUserName == null || actorUserName.isBlank() || "system".equalsIgnoreCase(actorUserName)) {
+            return "system";
+        }
+        return actorUserName.trim();
     }
 
     private void updateInvoiceAfterSettlement(BillingInvoicePaymentContext context,
@@ -460,6 +487,18 @@ public class BillingInvoicePaymentService {
             return request.getIdempotencyKey().trim();
         }
         throw new ApiException(HttpStatus.BAD_REQUEST, "BILLING_IDEMPOTENCY_KEY_REQUIRED", "idempotencyKey is required");
+    }
+
+    private String requireOperatorReason(BillingPaymentInitiationRequest request) {
+        String reason = request == null ? null : request.getReason();
+        if (reason == null || reason.trim().length() < 5 || reason.trim().length() > 500) {
+            throw new ApiException(
+                    HttpStatus.BAD_REQUEST,
+                    "BILLING_SETTLEMENT_REASON_REQUIRED",
+                    "reason must be between 5 and 500 characters");
+        }
+        request.setReason(reason.trim());
+        return request.getReason();
     }
 
     private String checkoutReference(BillingInvoicePaymentContext context, String idempotencyKey) {

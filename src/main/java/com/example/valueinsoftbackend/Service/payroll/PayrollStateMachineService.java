@@ -33,7 +33,7 @@ public class PayrollStateMachineService {
     }
 
     public void validateRunEditable(String status) {
-        if (!EDITABLE_RUN_STATUSES.contains(status)) {
+        if (status == null || !EDITABLE_RUN_STATUSES.contains(status)) {
             throw new ApiException(HttpStatus.CONFLICT, "PAYROLL_RUN_NOT_EDITABLE",
                     "Only DRAFT or CALCULATED payroll runs can be edited");
         }

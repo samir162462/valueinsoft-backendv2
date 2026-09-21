@@ -53,7 +53,7 @@ public class SalesAnalyticsService {
     public List<DvSales> getMonthlySales(SalesOfMonthRequest request) {
         TenantSqlIdentifiers.requirePositive(request.getCompanyId(), "companyId");
         TenantSqlIdentifiers.requirePositive(request.getBranchId(), "branchId");
-        RequestDateParser.parseSqlDate(request.getCurrentMonth(), "currentMonth");
+        RequestDateParser.parseSqlDate(request.getCurrentMonth() == null ? null : request.getCurrentMonth().trim(), "currentMonth");
         return dbDvSales.getMonthlySales(request.getCompanyId(), request.getBranchId(), request.getCurrentMonth().trim());
     }
 
@@ -66,8 +66,8 @@ public class SalesAnalyticsService {
     public List<SalesProduct> getSalesProductsByPeriod(SalesProductsByPeriodRequest request) {
         TenantSqlIdentifiers.requirePositive(request.getCompanyId(), "companyId");
         TenantSqlIdentifiers.requirePositive(request.getBranchId(), "branchId");
-        RequestDateParser.parseSqlDate(request.getStartTime(), "startTime");
-        RequestDateParser.parseSqlDate(request.getEndTime(), "endTime");
+        RequestDateParser.parseSqlDate(request.getStartTime() == null ? null : request.getStartTime().trim(), "startTime");
+        RequestDateParser.parseSqlDate(request.getEndTime() == null ? null : request.getEndTime().trim(), "endTime");
         return dbDvSales.getSalesProductsByPeriod(
                 request.getCompanyId(),
                 request.getBranchId(),

@@ -1,5 +1,6 @@
 package com.example.valueinsoftbackend.Controller;
 
+import com.example.valueinsoftbackend.Config.EndpointOwnership;
 import com.example.valueinsoftbackend.DatabaseRequests.DbCompany;
 import com.example.valueinsoftbackend.ExceptionPack.ApiException;
 import com.example.valueinsoftbackend.Model.Branch;
@@ -93,6 +94,12 @@ public class ClientController {
     }
 
     @GetMapping(path = "/{companyId}/{bid}/getCurrentYearClients")
+    @EndpointOwnership(
+            consumer = EndpointOwnership.Consumer.COMPANY_UI,
+            owner = "clients-management",
+            capability = "clients.account.read",
+            dataScope = EndpointOwnership.DataScope.COMPANY_BRANCH
+    )
     public HashMap<String, ArrayList<String>> getClientsByYear(
             @PathVariable("companyId") @Positive int companyId,
             @PathVariable("bid") @PositiveOrZero int bid,
@@ -108,6 +115,12 @@ public class ClientController {
     }
 
     @PutMapping("/{companyId}/{clientId}/status/{archived}")
+    @EndpointOwnership(
+            consumer = EndpointOwnership.Consumer.COMPANY_UI,
+            owner = "clients-management",
+            capability = "clients.account.archive",
+            dataScope = EndpointOwnership.DataScope.COMPANY
+    )
     public ResponseEntity<Map<String, String>> setClientStatus(
             @PathVariable("companyId") @Positive int companyId,
             @PathVariable("clientId") @Positive int clientId,

@@ -49,7 +49,7 @@ class AiGroundedChatBehaviorEvalTest {
 
         AiProperties properties = new AiProperties();
         properties.getRag().setEnabled(true);
-        properties.setSqlAgentEnabled(true);
+        properties.getSqlAgent().setEnabled(true);
 
         orchestrator = new AiChatOrchestratorService(
                 modelClient,

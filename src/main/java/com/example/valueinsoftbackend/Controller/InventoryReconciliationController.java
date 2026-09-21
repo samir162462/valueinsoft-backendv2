@@ -1,5 +1,6 @@
 package com.example.valueinsoftbackend.Controller;
 
+import com.example.valueinsoftbackend.Config.EndpointOwnership;
 import com.example.valueinsoftbackend.Model.Inventory.InventoryReconciliationSnapshot;
 import com.example.valueinsoftbackend.Service.inventory.InventoryReconciliationService;
 import com.example.valueinsoftbackend.Service.security.AuthorizationService;
@@ -30,6 +31,7 @@ public class InventoryReconciliationController {
     }
 
     @GetMapping("/{companyId}/{branchId}")
+    @EndpointOwnership(consumer = EndpointOwnership.Consumer.BRANCH_UI, owner = "inventory-reconciliation", capability = "inventory.item.read", dataScope = EndpointOwnership.DataScope.COMPANY_BRANCH)
     public InventoryReconciliationSnapshot snapshot(
             @PathVariable @Positive int companyId,
             @PathVariable @Positive int branchId,

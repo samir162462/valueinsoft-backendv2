@@ -133,6 +133,7 @@ public class ShiftController {
      * Force-closes a shift (manager action).
      */
     @PostMapping("/{companyId}/shift/{shiftId}/force-close")
+    @EndpointOwnership(consumer = EndpointOwnership.Consumer.BRANCH_UI, owner = "pos-shift-management", capability = "pos.shift.force_close", dataScope = EndpointOwnership.DataScope.COMPANY_BRANCH)
     ResponseEntity<Shift> forceCloseShift(
             @PathVariable @Positive int companyId,
             @PathVariable @Positive int shiftId,
@@ -238,6 +239,13 @@ public class ShiftController {
 
     @PostMapping("/{companyId}/{branchId}/startShift")
     @Deprecated
+    @EndpointOwnership(
+            consumer = EndpointOwnership.Consumer.INTERNAL,
+            owner = "legacy-pos-shift-compatibility",
+            capability = "pos.shift.create",
+            dataScope = EndpointOwnership.DataScope.COMPANY_BRANCH,
+            lifecycle = EndpointOwnership.Lifecycle.DEPRECATED
+    )
     ResponseEntity<Object> startShift(
             @PathVariable @Positive int branchId,
             @PathVariable @Positive int companyId,
@@ -251,6 +259,13 @@ public class ShiftController {
 
     @PostMapping("/{companyId}/{spId}/endShift")
     @Deprecated
+    @EndpointOwnership(
+            consumer = EndpointOwnership.Consumer.INTERNAL,
+            owner = "legacy-pos-shift-compatibility",
+            capability = "pos.shift.edit",
+            dataScope = EndpointOwnership.DataScope.COMPANY_BRANCH,
+            lifecycle = EndpointOwnership.Lifecycle.DEPRECATED
+    )
     String endShift(
             @PathVariable @Positive int spId,
             @PathVariable @Positive int companyId,
@@ -265,6 +280,13 @@ public class ShiftController {
 
     @PostMapping("/{companyId}/currentShift")
     @Deprecated
+    @EndpointOwnership(
+            consumer = EndpointOwnership.Consumer.INTERNAL,
+            owner = "legacy-pos-shift-compatibility",
+            capability = "pos.shift.read",
+            dataScope = EndpointOwnership.DataScope.COMPANY_BRANCH,
+            lifecycle = EndpointOwnership.Lifecycle.DEPRECATED
+    )
     ShiftPeriod currentShift(
             @Valid @RequestBody CurrentShiftRequest data,
             @PathVariable @Positive int companyId,
@@ -279,6 +301,13 @@ public class ShiftController {
 
     @PostMapping("/{companyId}/ShiftOrdersById")
     @Deprecated
+    @EndpointOwnership(
+            consumer = EndpointOwnership.Consumer.INTERNAL,
+            owner = "legacy-pos-shift-compatibility",
+            capability = "pos.sale.read",
+            dataScope = EndpointOwnership.DataScope.COMPANY_BRANCH,
+            lifecycle = EndpointOwnership.Lifecycle.DEPRECATED
+    )
     ArrayList<Order> shiftOrdersById(
             @Valid @RequestBody ShiftOrdersRequest data,
             @PathVariable @Positive int companyId,
@@ -292,6 +321,13 @@ public class ShiftController {
 
     @GetMapping("/{companyId}/{branchId}/branchShifts")
     @Deprecated
+    @EndpointOwnership(
+            consumer = EndpointOwnership.Consumer.INTERNAL,
+            owner = "legacy-pos-shift-compatibility",
+            capability = "pos.shift.read",
+            dataScope = EndpointOwnership.DataScope.COMPANY_BRANCH,
+            lifecycle = EndpointOwnership.Lifecycle.DEPRECATED
+    )
     ArrayList<ShiftPeriod> shiftsByBranchId(
             @PathVariable @Positive int branchId,
             @PathVariable @Positive int companyId,

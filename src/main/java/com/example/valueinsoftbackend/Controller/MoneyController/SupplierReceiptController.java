@@ -43,6 +43,13 @@ public class SupplierReceiptController {
 
     @RequestMapping(value = "/retrieve/{companyId}/{supplierId}", method = RequestMethod.GET)
     @Deprecated(forRemoval = true)
+    @EndpointOwnership(
+            consumer = EndpointOwnership.Consumer.INTERNAL,
+            owner = "legacy-supplier-receipts-compatibility",
+            capability = "finance.entry.read",
+            dataScope = EndpointOwnership.DataScope.COMPANY,
+            lifecycle = EndpointOwnership.Lifecycle.DEPRECATED
+    )
     public ResponseEntity<Object> supplierReceipts(@PathVariable @Positive int companyId,
                                                    @PathVariable @Positive int supplierId,
                                                    Principal principal) {

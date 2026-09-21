@@ -30,6 +30,14 @@ public class JwtRequestFilter extends OncePerRequestFilter {
     @Autowired
     private JwtUtil jwtUtil;
 
+    private boolean isPasswordRecoveryRequest(HttpServletRequest request) {
+        String path = request.getServletPath();
+        if (path.isEmpty()) path = request.getRequestURI().substring(request.getContextPath().length());
+        return ("POST".equals(request.getMethod()) && "/authenticate".equals(path))
+                || ("PUT".equals(request.getMethod()) && path.startsWith("/users/resetPassword/")
+                    && !path.substring("/users/resetPassword/".length()).contains("/"));
+    }
+
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
         String path = request.getRequestURI();
@@ -64,7 +72,13 @@ public class JwtRequestFilter extends OncePerRequestFilter {
             try {
                 UserDetails userDetails = myUserDetailsServices.loadUserByUsername(username);
                 if (jwtUtil.validateToken(jwt, userDetails)) {
-                    log.info("JWT validated successfully for user: {}", username);
+                    if (userDetails instanceof com.example.valueinsoftbackend.SecurityPack.AccountUserDetails account
+                            && account.isPasswordResetRequired() && !isPasswordRecoveryRequest(request)) {
+                        response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+                        response.setContentType("application/json");
+                        response.getWriter().write("{\"code\":\"PASSWORD_RESET_REQUIRED\",\"message\":\"Change your password before accessing other APIs\"}");
+                        return;
+                    }
                     UsernamePasswordAuthenticationToken usernamePasswordAuthenticationToken = new UsernamePasswordAuthenticationToken(
                             userDetails,
                             null,

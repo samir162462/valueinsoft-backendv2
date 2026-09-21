@@ -156,4 +156,11 @@ class WhatsAppServiceTest {
         assertEquals("SENT", result.getStatus());
         assertEquals("wamid.456", result.getProviderMessageId());
     }
-}
+    @Test
+    void disabledEncryptionRejectsSendBeforeCreatingPendingRecordOrCallingProvider() {
+        org.mockito.Mockito.doThrow(new WhatsAppException(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,
+                "WHATSAPP_ENCRYPTION_DISABLED", "CONFIGURATION", "Disabled"))
+                .when(encryptionService).requireAvailable();
+        assertThrows(WhatsAppException.class, () -> service.sendTemplate(7L, "201001234567", "template", "en", Collections.emptyList()));
+        org.mockito.Mockito.verifyNoInteractions(client, logRepository, settingsService);
+    }}

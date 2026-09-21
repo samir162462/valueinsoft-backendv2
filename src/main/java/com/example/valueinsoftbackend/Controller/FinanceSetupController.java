@@ -1,5 +1,6 @@
 package com.example.valueinsoftbackend.Controller;
 
+import com.example.valueinsoftbackend.Config.EndpointOwnership;
 import com.example.valueinsoftbackend.Model.Finance.FinanceAccountItem;
 import com.example.valueinsoftbackend.Model.Finance.FinanceAccountMappingItem;
 import com.example.valueinsoftbackend.Model.Finance.FinanceFiscalPeriodItem;
@@ -47,12 +48,15 @@ public class FinanceSetupController {
     }
 
     @GetMapping("/overview")
+    @Deprecated
+    @EndpointOwnership(consumer = EndpointOwnership.Consumer.INTERNAL, owner = "legacy-finance-setup-reader", capability = "finance.entry.read", dataScope = EndpointOwnership.DataScope.COMPANY, lifecycle = EndpointOwnership.Lifecycle.DEPRECATED)
     public FinanceSetupOverviewResponse getOverview(Principal principal,
                                                     @RequestParam("companyId") @Positive int companyId) {
         return financeSetupService.getOverviewForAuthenticatedUser(principal.getName(), companyId);
     }
 
     @GetMapping("/bundle")
+    @EndpointOwnership(consumer = EndpointOwnership.Consumer.COMPANY_UI, owner = "finance-setup", capability = "finance.entry.read", dataScope = EndpointOwnership.DataScope.COMPANY)
     public FinanceSetupBundleResponse getSetupBundle(Principal principal,
                                                      @RequestParam("companyId") @Positive int companyId,
                                                      @RequestParam(value = "branchId", required = false) @Positive Integer branchId) {
@@ -60,6 +64,8 @@ public class FinanceSetupController {
     }
 
     @GetMapping("/fiscal-years")
+    @Deprecated
+    @EndpointOwnership(consumer = EndpointOwnership.Consumer.INTERNAL, owner = "legacy-finance-setup-reader", capability = "finance.entry.read", dataScope = EndpointOwnership.DataScope.COMPANY, lifecycle = EndpointOwnership.Lifecycle.DEPRECATED)
     public ArrayList<FinanceFiscalYearItem> getFiscalYears(Principal principal,
                                                            @RequestParam("companyId") @Positive int companyId) {
         return financeSetupService.getFiscalYearsForAuthenticatedUser(principal.getName(), companyId);
@@ -138,6 +144,8 @@ public class FinanceSetupController {
     }
 
     @GetMapping("/account-mappings")
+    @Deprecated
+    @EndpointOwnership(consumer = EndpointOwnership.Consumer.INTERNAL, owner = "legacy-finance-setup-reader", capability = "finance.entry.read", dataScope = EndpointOwnership.DataScope.COMPANY, lifecycle = EndpointOwnership.Lifecycle.DEPRECATED)
     public ArrayList<FinanceAccountMappingItem> getAccountMappings(Principal principal,
                                                                    @RequestParam("companyId") @Positive int companyId,
                                                                    @RequestParam(value = "branchId", required = false) @Positive Integer branchId) {
@@ -165,6 +173,8 @@ public class FinanceSetupController {
     }
 
     @GetMapping("/tax-codes")
+    @Deprecated
+    @EndpointOwnership(consumer = EndpointOwnership.Consumer.INTERNAL, owner = "legacy-finance-setup-reader", capability = "finance.entry.read", dataScope = EndpointOwnership.DataScope.COMPANY, lifecycle = EndpointOwnership.Lifecycle.DEPRECATED)
     public ArrayList<FinanceTaxCodeItem> getTaxCodes(Principal principal,
                                                      @RequestParam("companyId") @Positive int companyId) {
         return financeSetupService.getTaxCodesForAuthenticatedUser(principal.getName(), companyId);

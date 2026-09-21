@@ -46,6 +46,13 @@ public class ClientReceiptController {
 
     @GetMapping("/{companyId}/{clientId}")
     @Deprecated(forRemoval = true)
+    @EndpointOwnership(
+            consumer = EndpointOwnership.Consumer.COMPANY_UI,
+            owner = "legacy-client-finance-history",
+            capability = "finance.entry.read",
+            dataScope = EndpointOwnership.DataScope.COMPANY,
+            lifecycle = EndpointOwnership.Lifecycle.DEPRECATED
+    )
     public ResponseEntity<Object> clientReceipts(
             @PathVariable @Positive int companyId,
             @PathVariable @Positive int clientId,
@@ -63,6 +70,13 @@ public class ClientReceiptController {
 
     @GetMapping("/{companyId}/{branchId}/{startTime}/{endTime}")
     @Deprecated(forRemoval = true)
+    @EndpointOwnership(
+            consumer = EndpointOwnership.Consumer.BRANCH_UI,
+            owner = "legacy-branch-finance-history",
+            capability = "finance.entry.read",
+            dataScope = EndpointOwnership.DataScope.COMPANY_BRANCH,
+            lifecycle = EndpointOwnership.Lifecycle.DEPRECATED
+    )
     public ResponseEntity<Object> clientReceiptsByTime(
             @PathVariable @Positive int companyId,
             @PathVariable @Positive int branchId,

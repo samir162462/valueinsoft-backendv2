@@ -196,6 +196,10 @@ public class DbSlotsFixArea {
     }
 
     public List<SlotsFixArea> searchFixAreaSlots(int companyId, String query) {
+        return searchFixAreaSlots(companyId, null, query);
+    }
+
+    public List<SlotsFixArea> searchFixAreaSlots(int companyId, Integer branchId, String query) {
         String baseSql = "SELECT fa.\"faId\", fa.\"fixSlot\", fa.\"clientId\", fa.\"dateIn\", fa.\"dateFinished\", " +
                 "fa.\"phoneName\", fa.problem, fa.show, fa.\"userName_Recived\", fa.status, fa.\"desc\", " +
                 "fa.fees::numeric AS fees, fa.imei, fa.\"deviceCondition\", fa.accessories, fa.order_id, " +
@@ -206,9 +210,15 @@ public class DbSlotsFixArea {
                 ") AS parts " +
                 "FROM " + TenantSqlIdentifiers.fixAreaTable(companyId) + " fa " +
                 "LEFT JOIN " + TenantSqlIdentifiers.clientTable(companyId) + " c ON fa.\"clientId\" = c.c_id " +
-                "WHERE CAST(fa.\"faId\" AS TEXT) = ? OR fa.imei LIKE ? ORDER BY fa.\"faId\" DESC LIMIT 20";
+                "WHERE (CAST(fa.\"faId\" AS TEXT) = ? OR fa.imei LIKE ?)" +
+                (branchId == null ? "" : " AND fa.\"branchId\" = ?") +
+                " ORDER BY fa.\"faId\" DESC LIMIT 20";
                 
         String likeQuery = "%" + query.trim() + "%";
+        if (branchId != null) {
+            TenantSqlIdentifiers.requirePositive(branchId, "branchId");
+            return jdbcTemplate.query(baseSql, FIX_AREA_ROW_MAPPER, query.trim(), likeQuery, branchId);
+        }
         return jdbcTemplate.query(baseSql, FIX_AREA_ROW_MAPPER, query.trim(), likeQuery);
     }
 

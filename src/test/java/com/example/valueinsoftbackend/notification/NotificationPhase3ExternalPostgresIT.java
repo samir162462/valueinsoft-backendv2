@@ -28,6 +28,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+@org.junit.jupiter.api.Tag("external-services")
 @EnabledIfEnvironmentVariable(named = "VLS_NOTIFICATION_PHASE3_DB_URL", matches = ".+")
 class NotificationPhase3ExternalPostgresIT {
     @Test

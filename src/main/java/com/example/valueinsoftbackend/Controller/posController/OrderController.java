@@ -1,5 +1,6 @@
 package com.example.valueinsoftbackend.Controller.posController;
 
+import com.example.valueinsoftbackend.Config.EndpointOwnership;
 import com.example.valueinsoftbackend.DatabaseRequests.DbPOS.DbPosOrder;
 import com.example.valueinsoftbackend.Model.Order;
 import com.example.valueinsoftbackend.Model.OrderDetails;
@@ -61,6 +62,8 @@ public class OrderController {
     }
 
     @PostMapping("/{companyId}/saveOrder")
+    @Deprecated
+    @EndpointOwnership(consumer = EndpointOwnership.Consumer.INTERNAL, owner = "legacy-pos-order-create", capability = "pos.sale.create", dataScope = EndpointOwnership.DataScope.COMPANY_BRANCH, lifecycle = EndpointOwnership.Lifecycle.DEPRECATED)
     ResponseEntity<Integer> newOrder(@Valid @RequestBody CreateOrderRequest newOrderShiftIn,
                                      @PathVariable @Positive int companyId,
                                      Principal principal) {
@@ -175,6 +178,8 @@ public class OrderController {
     }
 
     @PostMapping(path = {"/getOrders", "/{companyId}/getOrders"})
+    @Deprecated
+    @EndpointOwnership(consumer = EndpointOwnership.Consumer.INTERNAL, owner = "legacy-pos-order-history", capability = "pos.sale.read", dataScope = EndpointOwnership.DataScope.COMPANY_BRANCH, lifecycle = EndpointOwnership.Lifecycle.DEPRECATED)
     public ArrayList<Order> getProducts(
             @Valid @RequestBody OrderPeriodRequest data,
             @PathVariable(value = "companyId", required = false) Integer pathCompanyId,
@@ -194,6 +199,8 @@ public class OrderController {
     }
 
     @RequestMapping(path = "/getOrdersByClientId/{companyId}/{branchId}/{clientId}", method = RequestMethod.GET)
+    @Deprecated
+    @EndpointOwnership(consumer = EndpointOwnership.Consumer.INTERNAL, owner = "legacy-pos-client-order-history", capability = "pos.sale.read", dataScope = EndpointOwnership.DataScope.COMPANY_BRANCH, lifecycle = EndpointOwnership.Lifecycle.DEPRECATED)
     public ResponseEntity<ArrayList<Order>> getOrdersByClientId(@PathVariable @Positive int clientId,
                                                                 @PathVariable @Positive int branchId,
                                                                 @PathVariable @Positive int companyId,

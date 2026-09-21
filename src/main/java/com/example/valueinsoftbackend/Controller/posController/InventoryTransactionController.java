@@ -4,6 +4,7 @@
 
 package com.example.valueinsoftbackend.Controller.posController;
 
+import com.example.valueinsoftbackend.Config.EndpointOwnership;
 import com.example.valueinsoftbackend.ExceptionPack.ApiException;
 import com.example.valueinsoftbackend.Service.security.AuthorizationService;
 import com.example.valueinsoftbackend.Service.security.TenantScopeGuard;
@@ -57,6 +58,8 @@ public class InventoryTransactionController {
     }
 
     @PostMapping("/AddTransaction")
+    @Deprecated(forRemoval = true)
+    @EndpointOwnership(consumer = EndpointOwnership.Consumer.INTERNAL, owner = "legacy-inventory-writer", capability = "inventory.adjustment.create", dataScope = EndpointOwnership.DataScope.COMPANY_BRANCH, lifecycle = EndpointOwnership.Lifecycle.DEPRECATED)
     public ResponseEntity<Object> newTransaction(@Valid @RequestBody CreateInventoryTransactionRequest body,
                                                  Principal principal) {
         Timer.Sample sample = legacyWriterMetrics.start();
@@ -89,6 +92,8 @@ public class InventoryTransactionController {
     }
 
     @PostMapping("/AddSerializedStockIn")
+    @Deprecated(forRemoval = true)
+    @EndpointOwnership(consumer = EndpointOwnership.Consumer.INTERNAL, owner = "legacy-serialized-stock-in", capability = "inventory.adjustment.create", dataScope = EndpointOwnership.DataScope.COMPANY_BRANCH, lifecycle = EndpointOwnership.Lifecycle.DEPRECATED)
     public ResponseEntity<Object> newSerializedStockIn(@Valid @RequestBody SerializedUnitStockInRequest body,
                                                        Principal principal) {
         Timer.Sample sample = legacyWriterMetrics.start();
@@ -118,6 +123,7 @@ public class InventoryTransactionController {
     }
 
     @PostMapping("/TransferSerializedUnits")
+    @EndpointOwnership(consumer = EndpointOwnership.Consumer.BRANCH_UI, owner = "serialized-inventory", capability = "inventory.adjustment.create", dataScope = EndpointOwnership.DataScope.COMPANY_BRANCH)
     public ResponseEntity<Object> transferSerializedUnits(@Valid @RequestBody SerializedUnitTransferRequest body,
                                                          Principal principal) {
         authorizationService.assertAuthenticatedCapability(
@@ -218,6 +224,7 @@ public class InventoryTransactionController {
     }
 
     @PostMapping("/SerializedUnits/{companyId}/{branchId}/{productUnitId}/condition-correction")
+    @EndpointOwnership(consumer = EndpointOwnership.Consumer.BRANCH_UI, owner = "serialized-inventory", capability = "inventory.item.edit", dataScope = EndpointOwnership.DataScope.COMPANY_BRANCH)
     public ResponseEntity<Object> correctSerializedUnitCondition(@PathVariable("companyId") long companyId,
                                                                  @PathVariable("branchId") long branchId,
                                                                  @PathVariable("productUnitId") long productUnitId,
@@ -240,6 +247,7 @@ public class InventoryTransactionController {
     }
 
     @GetMapping("/SerializedAvailability/{companyId}/{branchId}/{productId}")
+    @EndpointOwnership(consumer = EndpointOwnership.Consumer.BRANCH_UI, owner = "serialized-inventory", capability = "inventory.item.read", dataScope = EndpointOwnership.DataScope.COMPANY_BRANCH)
     public ResponseEntity<Object> serializedAvailability(@PathVariable("companyId") long companyId,
                                                         @PathVariable("branchId") long branchId,
                                                         @PathVariable("productId") long productId,
@@ -254,6 +262,7 @@ public class InventoryTransactionController {
     }
 
     @GetMapping("/StockMovements/{companyId}/{branchId}/{productId}")
+    @EndpointOwnership(consumer = EndpointOwnership.Consumer.BRANCH_UI, owner = "inventory-history", capability = "inventory.item.read", dataScope = EndpointOwnership.DataScope.COMPANY_BRANCH)
     public ResponseEntity<Object> productStockMovements(@PathVariable("companyId") long companyId,
                                                         @PathVariable("branchId") long branchId,
                                                         @PathVariable("productId") long productId,
@@ -269,6 +278,7 @@ public class InventoryTransactionController {
     }
 
     @GetMapping("/SerializedUnitMovements/{companyId}/{branchId}/{productUnitId}")
+    @EndpointOwnership(consumer = EndpointOwnership.Consumer.BRANCH_UI, owner = "serialized-inventory", capability = "inventory.item.read", dataScope = EndpointOwnership.DataScope.COMPANY_BRANCH)
     public ResponseEntity<Object> serializedUnitStockMovements(@PathVariable("companyId") long companyId,
                                                                @PathVariable("branchId") long branchId,
                                                                @PathVariable("productUnitId") long productUnitId,

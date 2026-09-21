@@ -63,6 +63,7 @@ import static org.mockito.Mockito.when;
  * Opt-in smoke test for a disposable PostgreSQL database.
  * Set VLS_NOTIFICATION_PHASE2_DB_URL, USER and PASSWORD to run it.
  */
+@org.junit.jupiter.api.Tag("external-services")
 @EnabledIfEnvironmentVariable(named = "VLS_NOTIFICATION_PHASE2_DB_URL", matches = ".+")
 class NotificationPhase2ExternalPostgresIT {
     @Test
