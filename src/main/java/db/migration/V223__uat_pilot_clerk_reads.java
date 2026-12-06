@@ -12,8 +12,8 @@ public class V223__uat_pilot_clerk_reads extends BaseJavaMigration {
         try (var statement = context.getConnection().createStatement()) {
             statement.executeUpdate("""
                 INSERT INTO public.tenant_user_grant_overrides
-                    (tenant_id,user_id,capability_key,scope_type,reason,source)
-                SELECT 1,u.id,c.key,c.scope,'Synthetic Pilot browser bootstrap','migration'
+                    (tenant_id,user_id,capability_key,scope_type,scope_branch_id,reason,source)
+                SELECT 1,u.id,c.key,c.scope,CASE WHEN c.scope='branch' THEN 1 END,'Synthetic Pilot browser bootstrap','migration'
                 FROM public.users u CROSS JOIN (VALUES
                     ('profile.self.read','self'),('company.settings.read','branch'),
                     ('suppliers.account.read','branch')) c(key,scope)
