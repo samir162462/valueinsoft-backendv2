@@ -833,6 +833,10 @@ public class DbPosOrder {
                 context.getProductId(),
                 context.getOrderDetailId()
         );
+        if (!units.isEmpty() && units.size() != context.getQuantity()) {
+            throw new ApiException(HttpStatus.CONFLICT, "SERIALIZED_RETURN_COUNT_MISMATCH",
+                    "Reconcile the units linked to this sale before returning it");
+        }
         if (units.isEmpty()) {
             throw new ApiException(
                     HttpStatus.NOT_FOUND,

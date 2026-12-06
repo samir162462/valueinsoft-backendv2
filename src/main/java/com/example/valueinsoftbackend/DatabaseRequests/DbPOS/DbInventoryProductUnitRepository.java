@@ -67,7 +67,26 @@ public class DbInventoryProductUnitRepository {
         this.jdbcTemplate = jdbcTemplate;
     }
 
+    // The unique indexes protect individual columns. Serialize identifier writes
+    // within a tenant to also prevent an IMEI matching another unit's serial.
+    private void checkScanSlots(long companyId, long excludedId, String primary, String imei, String serial) {
+        var params = new MapSqlParameterSource("tenant", companyId)
+                .addValue("excluded", excludedId).addValue("primaryCode", primary)
+                .addValue("imei", imei).addValue("serial", serial);
+        jdbcTemplate.queryForList("SELECT pg_advisory_xact_lock(73142, CAST(:tenant AS integer))", params);
+        String sql = """
+                SELECT EXISTS (SELECT 1 FROM %s
+                  WHERE product_unit_id <> :excluded AND (
+                    lower(serial_number) IN (lower(:primaryCode),lower(:imei))
+                    OR lower(:serial) IN (lower(imei),lower(unit_identifier))))
+                """.formatted(TenantSqlIdentifiers.inventoryProductUnitTable(companyId));
+        if (Boolean.TRUE.equals(jdbcTemplate.queryForObject(sql, params, Boolean.class))) {
+            throw new org.springframework.dao.DuplicateKeyException("Scan code already belongs to another unit");
+        }
+    }
+
     public long insertProductUnit(ProductUnit productUnit) {
+        checkScanSlots(productUnit.getCompanyId(), 0, productUnit.getUnitIdentifier(), productUnit.getImei(), productUnit.getSerialNumber());
         String sql = """
                 INSERT INTO %s (
                     company_id, branch_id, product_id, tracking_type, unit_identifier,
@@ -273,6 +292,7 @@ public class DbInventoryProductUnitRepository {
     }
 
     public int reactivateForStockIn(ProductUnit productUnit, ProductUnitStatus fromStatus) {
+        checkScanSlots(productUnit.getCompanyId(), productUnit.getProductUnitId(), productUnit.getUnitIdentifier(), productUnit.getImei(), productUnit.getSerialNumber());
         String sql = """
                 UPDATE %s
                 SET branch_id = :branchId,
@@ -332,6 +352,7 @@ public class DbInventoryProductUnitRepository {
                                     String serialNumber,
                                     String unitIdentifier,
                                     String conditionCode) {
+        checkScanSlots(companyId, productUnitId, unitIdentifier, imei, serialNumber);
         String sql = """
                 UPDATE %s
                 SET imei = :imei,

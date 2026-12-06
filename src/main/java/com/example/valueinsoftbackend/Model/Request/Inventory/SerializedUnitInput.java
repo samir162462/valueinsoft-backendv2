@@ -16,6 +16,10 @@ public class SerializedUnitInput {
     @Size(max = 32)
     private String imei;
 
+    @Size(max = 15)
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private String imei2;
+
     @Size(max = 100)
     private String serialNumber;
 
