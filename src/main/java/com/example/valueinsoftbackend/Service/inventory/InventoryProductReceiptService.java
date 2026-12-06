@@ -636,6 +636,10 @@ public class InventoryProductReceiptService {
                             "This IMEI or serial already exists for the company"
                     ));
 
+            if (!unit.getUnitIdentifier().equalsIgnoreCase(existingUnit.getUnitIdentifier())) {
+                throw new ApiException(HttpStatus.CONFLICT, "SERIALIZED_UNIT_DUPLICATE",
+                        "This code is a secondary identifier of another unit");
+            }
             validateExistingUnitCanBeReceivedAgain(existingUnit, unit);
             unit.setProductUnitId(existingUnit.getProductUnitId());
             int updated = productUnitRepository.reactivateForStockIn(unit, existingUnit.getStatus());

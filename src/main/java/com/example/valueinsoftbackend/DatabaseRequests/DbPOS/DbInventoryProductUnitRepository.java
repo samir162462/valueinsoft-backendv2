@@ -77,8 +77,9 @@ public class DbInventoryProductUnitRepository {
         String sql = """
                 SELECT EXISTS (SELECT 1 FROM %s
                   WHERE product_unit_id <> :excluded AND (
-                    lower(serial_number) IN (lower(:primaryCode),lower(:imei))
-                    OR lower(:serial) IN (lower(imei),lower(unit_identifier))))
+                    lower(serial_number) IN (lower(:primaryCode),lower(:imei),lower(:serial))
+                    OR lower(imei) IN (lower(:primaryCode),lower(:imei),lower(:serial))
+                    OR lower(unit_identifier) IN (lower(:primaryCode),lower(:imei),lower(:serial))))
                 """.formatted(TenantSqlIdentifiers.inventoryProductUnitTable(companyId));
         if (Boolean.TRUE.equals(jdbcTemplate.queryForObject(sql, params, Boolean.class))) {
             throw new org.springframework.dao.DuplicateKeyException("Scan code already belongs to another unit");
