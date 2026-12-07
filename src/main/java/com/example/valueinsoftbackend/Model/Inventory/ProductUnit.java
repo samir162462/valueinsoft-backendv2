@@ -1,12 +1,17 @@
 package com.example.valueinsoftbackend.Model.Inventory;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.core.type.TypeReference;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
 import java.sql.Timestamp;
 import java.math.BigDecimal;
+import java.util.Map;
 
 @Data
 @NoArgsConstructor
@@ -42,7 +47,17 @@ public class ProductUnit {
     private Timestamp updatedAt;
     private long version;
     private String templateKeyOverride;
+    @lombok.Getter(onMethod_ = @JsonIgnore)
     private JsonNode attributeOverrides;
     private String templateOverrideUpdatedBy;
     private Timestamp templateOverrideUpdatedAt;
+
+    private static final ObjectMapper ATTRIBUTE_MAPPER = new ObjectMapper();
+    private static final TypeReference<Map<String, Object>> ATTRIBUTE_TYPE = new TypeReference<>() {};
+
+    // MVC uses Jackson 3. Convert the Jackson 2 tree from persistence at the response boundary.
+    @JsonProperty("attributeOverrides")
+    public Map<String, Object> serializedAttributeOverrides() {
+        return attributeOverrides == null ? Map.of() : ATTRIBUTE_MAPPER.convertValue(attributeOverrides, ATTRIBUTE_TYPE);
+    }
 }
