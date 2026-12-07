@@ -196,8 +196,6 @@ public class InventoryCatalogRepository {
                        InventoryCatalogProductSaveRequest request,
                        long brandId,
                        String actor) {
-        com.example.valueinsoftbackend.Service.inventory.CatalogActivityRules.requireNewProductAllowed(
-                jdbc, companyId, request.getBranchId(), request.getBusinessLineKey());
         String productTable = TenantSqlIdentifiers.inventoryProductTable(companyId);
         MapSqlParameterSource params = coreParams(request, brandId)
                 .addValue("productId", productId)
@@ -335,8 +333,6 @@ public class InventoryCatalogRepository {
                                 String reason,
                                 boolean allowStockArchive,
                                 String actor) {
-        com.example.valueinsoftbackend.Service.inventory.CatalogActivityRules.requireNewProductAllowed(
-                jdbc, companyId, request.getBranchId(), request.getBusinessLineKey());
         String productTable = TenantSqlIdentifiers.inventoryProductTable(companyId);
         if (allowStockArchive) {
             jdbc.getJdbcTemplate().execute("SELECT set_config('app.inventory_allow_stock_archive','on',true)");
