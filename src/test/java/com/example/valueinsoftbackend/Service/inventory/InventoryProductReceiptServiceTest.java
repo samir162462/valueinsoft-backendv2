@@ -77,6 +77,16 @@ class InventoryProductReceiptServiceTest {
 
     @Test
     void invalidImeiOnCreateAndReceiveDoesNotCreateProduct() {
+        assertInvalidDevice("not-a-valid-imei", null, "IMEI_INVALID");
+    }
+
+    @Test
+    void secondImeiMustBeValidAndDistinctBeforeProductCreation() {
+        assertInvalidDevice("490154203237518", "356938035643808", "IMEI2_INVALID");
+        assertInvalidDevice("490154203237518", "490154203237518", "SERIALIZED_UNIT_DUPLICATE_IN_REQUEST");
+    }
+
+    private void assertInvalidDevice(String primary, String secondary, String code) {
         ObjectMapper objectMapper = new ObjectMapper();
         DbInventoryProductReceiptRepository receiptRepository = mock(DbInventoryProductReceiptRepository.class);
         DbPosProductCommandRepository productCommandRepository = mock(DbPosProductCommandRepository.class);
@@ -85,7 +95,8 @@ class InventoryProductReceiptServiceTest {
         ProductReceiptRequest request = createRequest();
         request.getProduct().setTrackingType(TrackingType.IMEI);
         SerializedUnitInput unit = new SerializedUnitInput();
-        unit.setImei("not-a-valid-imei");
+        unit.setImei(primary);
+        unit.setImei2(secondary);
         request.setSerializedUnits(List.of(unit));
 
         when(receiptRepository.findIdempotencyForUpdate(anyInt(), anyInt(), anyString(), anyString()))
@@ -111,7 +122,7 @@ class InventoryProductReceiptServiceTest {
 
         ApiException exception = assertThrows(ApiException.class, () -> service.receiveProduct("tester", request));
 
-        assertEquals("IMEI_INVALID", exception.getCode());
+        assertEquals(code, exception.getCode());
         // The product row must never be inserted when serializedUnits validation fails -
         // validation now runs before productCommandRepository.addProduct is called.
         verify(productCommandRepository, never()).addProduct(any(), anyString(), anyInt());

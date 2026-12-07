@@ -2,6 +2,7 @@ package com.example.valueinsoftbackend.Service.security;
 
 import com.example.valueinsoftbackend.ExceptionPack.ApiException;
 import com.example.valueinsoftbackend.Model.Configuration.ResolvedCapabilityConfig;
+import com.example.valueinsoftbackend.Service.SubscriptionService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -15,6 +16,13 @@ import java.util.ArrayList;
 @Service
 @Slf4j
 public class AuthorizationService {
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.beans.factory.ObjectProvider<SubscriptionService> subscriptions;
+
+    private static final java.util.Set<String> BILLABLE_ACTIONS = java.util.Set.of(
+            "inventory.item.create", "inventory.item.edit", "inventory.draft.submit",
+            "inventory.draft.approve", "pos.shift.open", "pos.sale.create", "pos.sale.edit");
 
     private final AuthenticatedEffectiveConfigurationService authenticatedEffectiveConfigurationService;
 
@@ -35,6 +43,14 @@ public class AuthorizationService {
                                              Integer branchId,
                                              String capabilityKey) {
         if (hasAuthenticatedCapability(authenticatedName, tenantId, branchId, capabilityKey)) {
+            if (branchId != null && BILLABLE_ACTIONS.contains(capabilityKey)
+                    && SubscriptionService.isUatEnvironment(System.getenv())) {
+                var state = subscriptions.getObject().isActive(branchId);
+                if (state == null || !Boolean.TRUE.equals(state.get("active"))) {
+                    throw new ApiException(HttpStatus.FORBIDDEN, "BRANCH_INACTIVE",
+                            "An active branch is required for this operation");
+                }
+            }
             return;
         }
 

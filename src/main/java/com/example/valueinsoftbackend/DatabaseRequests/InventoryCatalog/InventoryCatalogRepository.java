@@ -36,7 +36,14 @@ public class InventoryCatalogRepository {
         String branchProductTable = TenantSqlIdentifiers.inventoryBranchProductTable(companyId);
         String attributeTable = TenantSqlIdentifiers.inventoryAttributeDefinitionTable(companyId);
         String templateAttributeTable = TenantSqlIdentifiers.inventoryTemplateAttributeTable(companyId);
-        MapSqlParameterSource params = new MapSqlParameterSource("branchId", branchId);
+        MapSqlParameterSource params = new MapSqlParameterSource("branchId", branchId).addValue("tenantId", companyId);
+        String branchActivityFilter = """
+                AND (NOT EXISTS(SELECT 1 FROM public.catalog_activity_profile WHERE tenant_id=:tenantId)
+                    OR business_line_key IN (SELECT activity_key FROM public.catalog_branch_activity
+                                             WHERE tenant_id=:tenantId AND branch_id=:branchId)
+                    OR (NOT EXISTS(SELECT 1 FROM public.catalog_branch_activity WHERE tenant_id=:tenantId AND branch_id=:branchId)
+                        AND business_line_key IN (SELECT activity_key FROM public.catalog_company_activity WHERE tenant_id=:tenantId)))
+                """;
 
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("businessLines", jdbc.queryForList(
@@ -59,7 +66,7 @@ public class InventoryCatalogRepository {
                         "template_key AS \"templateKey\", display_name AS \"displayName\", " +
                         "supports_serial AS \"supportsSerial\", supports_batch AS \"supportsBatch\", " +
                         "supports_expiry AS \"supportsExpiry\", supports_weight AS \"supportsWeight\" " +
-                        "FROM " + templateTable + " WHERE is_active ORDER BY business_line_key, display_name", params));
+                        "FROM " + templateTable + " WHERE is_active " + branchActivityFilter + " ORDER BY business_line_key, display_name", params));
         result.put("attributeDefinitions", normalizeList(jdbc.queryForList(
                 "SELECT template.template_key AS \"templateKey\", definition.attribute_key AS \"attributeKey\", " +
                         "definition.display_name AS \"displayName\", definition.data_type AS \"dataType\", " +
@@ -75,7 +82,28 @@ public class InventoryCatalogRepository {
                         "group_name AS \"groupName\",category_name AS \"categoryName\",subcategory_name AS \"subcategoryName\" " +
                         "FROM " + branchProductTable + " WHERE branch_id=:branchId AND " +
                         "(group_key IS NOT NULL OR category_key IS NOT NULL OR subcategory_key IS NOT NULL) " +
+                        "AND COALESCE(category_key,'') NOT LIKE 'sc-%' " +
                         "ORDER BY group_name,category_name,subcategory_name", params));
+        @SuppressWarnings("unchecked")
+        var classifications = new ArrayList<>((List<Map<String, Object>>) result.get("classifications"));
+        classifications.addAll(jdbc.queryForList("""
+                WITH RECURSIVE paths AS (
+                    SELECT category_key, name_ar, name_en, sort_order,
+                           coalesce(nullif(name_en,''), name_ar)::text AS path_en,
+                           coalesce(nullif(name_ar,''), name_en)::text AS path_ar
+                    FROM public.catalog_category WHERE tenant_id=:tenantId AND parent_key IS NULL
+                    UNION ALL
+                    SELECT child.category_key, child.name_ar, child.name_en, child.sort_order,
+                           parent.path_en || ' / ' || coalesce(nullif(child.name_en,''), child.name_ar),
+                           parent.path_ar || ' / ' || coalesce(nullif(child.name_ar,''), child.name_en)
+                    FROM public.catalog_category child JOIN paths parent ON parent.category_key=child.parent_key
+                    WHERE child.tenant_id=:tenantId
+                )
+                SELECT category_key AS "categoryKey", coalesce(nullif(name_en,''),name_ar) AS "categoryName",
+                       path_en AS "pathEn", path_ar AS "pathAr"
+                FROM paths ORDER BY sort_order, path_en
+                """, params));
+        result.put("classifications", classifications);
         result.put("productOptions", jdbc.queryForList(
                 "SELECT product.product_id AS \"productId\", COALESCE(product.name_en, product.name_ar, product.product_name) AS \"name\", " +
                         "product.sku, product.item_type AS \"itemType\" FROM " + productTable + " product " +
@@ -137,6 +165,8 @@ public class InventoryCatalogRepository {
                        InventoryCatalogProductSaveRequest request,
                        long brandId,
                        String actor) {
+        com.example.valueinsoftbackend.Service.inventory.CatalogActivityRules.requireNewProductAllowed(
+                jdbc, companyId, request.getBranchId(), request.getBusinessLineKey());
         String productTable = TenantSqlIdentifiers.inventoryProductTable(companyId);
         MapSqlParameterSource params = coreParams(request, brandId)
                 .addValue("companyName", "Company " + companyId)
@@ -194,6 +224,47 @@ public class InventoryCatalogRepository {
                               long productId,
                               InventoryCatalogProductSaveRequest request,
                               String actor) {
+        String requestedCategory = request.getCategoryKey();
+        if (requestedCategory != null && requestedCategory.matches("sc-new-(ar|en)-[0-9a-f-]{36}")) {
+            var params = new MapSqlParameterSource("tenant", companyId);
+            jdbc.queryForObject("SELECT tenant_id FROM public.tenants WHERE tenant_id=:tenant FOR NO KEY UPDATE", params, Integer.class);
+            String name = request.getCategoryName() == null ? "" : request.getCategoryName().trim();
+            if (name.isEmpty() || name.length() > 100) {
+                throw new com.example.valueinsoftbackend.ExceptionPack.ApiException(org.springframework.http.HttpStatus.BAD_REQUEST,
+                        "SHARED_CATEGORY_NAME_INVALID", "Enter a category name");
+            }
+            var matching = jdbc.queryForList("""
+                    SELECT category_key FROM public.catalog_category WHERE tenant_id=:tenant AND parent_key IS NULL
+                    AND lower(coalesce(nullif(name_en,''),name_ar))=lower(:name)
+                    """, params.addValue("name", name), String.class);
+            if (matching.isEmpty()) {
+                String key = "sc-" + requestedCategory.substring(10);
+                jdbc.update("""
+                        INSERT INTO public.catalog_category(tenant_id,category_key,name_en,name_ar,sort_order)
+                        VALUES (:tenant,:key,:en,:ar,COALESCE((SELECT MAX(sort_order)+1 FROM public.catalog_category
+                                                               WHERE tenant_id=:tenant AND parent_key IS NULL),1))
+                        """, params.addValue("key", key).addValue("en", requestedCategory.startsWith("sc-new-en-") ? name : null)
+                            .addValue("ar", requestedCategory.startsWith("sc-new-ar-") ? name : null));
+                request.setCategoryKey(key);
+            } else {
+                request.setCategoryKey(matching.getFirst());
+            }
+        }
+        if (request.getCategoryKey() != null && request.getCategoryKey().startsWith("sc-")) {
+            List<String> names = jdbc.queryForList("""
+                    SELECT coalesce(nullif(name_en,''),name_ar) FROM public.catalog_category
+                    WHERE tenant_id=:tenant AND category_key=:key FOR SHARE
+                    """, new MapSqlParameterSource("tenant",companyId).addValue("key",request.getCategoryKey()), String.class);
+            if (names.isEmpty()) {
+                throw new com.example.valueinsoftbackend.ExceptionPack.ApiException(
+                        org.springframework.http.HttpStatus.BAD_REQUEST, "SHARED_CATEGORY_INVALID", "Shared category does not exist");
+            }
+            request.setCategoryName(names.getFirst());
+            request.setGroupKey(null);
+            request.setGroupName(null);
+            request.setSubcategoryKey(null);
+            request.setSubcategoryName(null);
+        }
         saveAssortment(companyId, branchId, productId, request, actor);
         replaceUnits(companyId, productId, request.getUnits());
         replaceBarcodes(companyId, productId, request.getBarcodes());
