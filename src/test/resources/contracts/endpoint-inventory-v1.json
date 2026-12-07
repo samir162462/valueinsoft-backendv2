@@ -1,6 +1,6 @@
 {
   "schemaVersion" : 2,
-  "endpointCount" : 682,
+  "endpointCount" : 685,
   "endpoints" : [ {
     "operationId" : "BranchController_createBranch_POST_1ekpgh1",
     "httpMethod" : "POST",
@@ -6279,6 +6279,45 @@
     "authorization" : "AUTHENTICATED_BASELINE_REVIEW_REQUIRED",
     "ownershipBasis" : "CONVENTION",
     "reviewStatus" : "PENDING_MANUAL_REVIEW",
+    "lifecycle" : "ACTIVE"
+  }, {
+    "operationId" : "SharedCatalogController_read_GET_1i7secr",
+    "httpMethod" : "GET",
+    "path" : "/api/v2/inventory/catalog/organization",
+    "handlerClass" : "com.example.valueinsoftbackend.Controller.SharedCatalogController",
+    "handlerMethod" : "read",
+    "consumerType" : "COMPANY_UI",
+    "ownerCandidate" : "shared-catalog-settings",
+    "dataScope" : "COMPANY_BRANCH",
+    "authorization" : "CAPABILITY:inventory.item.read",
+    "ownershipBasis" : "EXPLICIT_CODE_METADATA",
+    "reviewStatus" : "ENGINEERING_REVIEWED",
+    "lifecycle" : "ACTIVE"
+  }, {
+    "operationId" : "SharedCatalogController_saveActivities_PUT_1c4y47l",
+    "httpMethod" : "PUT",
+    "path" : "/api/v2/inventory/catalog/organization/activities",
+    "handlerClass" : "com.example.valueinsoftbackend.Controller.SharedCatalogController",
+    "handlerMethod" : "saveActivities",
+    "consumerType" : "COMPANY_UI",
+    "ownerCandidate" : "shared-catalog-settings",
+    "dataScope" : "COMPANY_BRANCH",
+    "authorization" : "CAPABILITY:company.settings.edit",
+    "ownershipBasis" : "EXPLICIT_CODE_METADATA",
+    "reviewStatus" : "ENGINEERING_REVIEWED",
+    "lifecycle" : "ACTIVE"
+  }, {
+    "operationId" : "SharedCatalogController_changeCategory_POST_zp68zk",
+    "httpMethod" : "POST",
+    "path" : "/api/v2/inventory/catalog/organization/categories",
+    "handlerClass" : "com.example.valueinsoftbackend.Controller.SharedCatalogController",
+    "handlerMethod" : "changeCategory",
+    "consumerType" : "COMPANY_UI",
+    "ownerCandidate" : "shared-catalog-settings",
+    "dataScope" : "COMPANY_BRANCH",
+    "authorization" : "CAPABILITY:company.settings.edit",
+    "ownershipBasis" : "EXPLICIT_CODE_METADATA",
+    "reviewStatus" : "ENGINEERING_REVIEWED",
     "lifecycle" : "ACTIVE"
   }, {
     "operationId" : "InventoryCatalogController_createProduct_POST_7dtecc",

@@ -528,6 +528,15 @@ public class InventoryProductReceiptService {
                     throw new ApiException(HttpStatus.CONFLICT, "SERIALIZED_UNIT_DUPLICATE_IN_REQUEST", "Duplicate IMEI in request");
                 }
             }
+            if (unit.getBatteryHealthPercent() != null || blankToNull(unit.getScreenCondition()) != null) {
+                String condition = firstNonBlank(unit.getConditionCode(), request.getReceipt().getConditionCode());
+                if (trackingType != TrackingType.IMEI || !"USED".equalsIgnoreCase(condition)
+                        || unit.getBatteryHealthPercent() == null || unit.getBatteryHealthPercent() < 0
+                        || unit.getBatteryHealthPercent() > 100 || blankToNull(unit.getScreenCondition()) == null) {
+                    throw new ApiException(HttpStatus.BAD_REQUEST, "USED_PHONE_CONDITION_INVALID",
+                            "Enter battery health from 0 to 100 and a screen condition for the used phone");
+                }
+            }
             validateSerializedUnitTemplateOverride(request.getCompanyId(), trackingType, productTemplate, unit);
         }
     }
@@ -599,8 +608,12 @@ public class InventoryProductReceiptService {
                     ? null
                     : normalizedTemplate);
             Map<String, Object> attributeOverrides = input.getAttributeOverrides() == null
-                    ? Map.of()
-                    : input.getAttributeOverrides();
+                    ? new HashMap<>()
+                    : new HashMap<>(input.getAttributeOverrides());
+            if (input.getBatteryHealthPercent() != null) {
+                attributeOverrides.put("batteryHealthPercent", input.getBatteryHealthPercent());
+                attributeOverrides.put("screenCondition", input.getScreenCondition().trim());
+            }
             unit.setAttributeOverrides(objectMapper.valueToTree(attributeOverrides));
             boolean hasTemplateCustomization = unit.getTemplateKeyOverride() != null || !attributeOverrides.isEmpty();
             unit.setTemplateOverrideUpdatedBy(hasTemplateCustomization ? actorName : null);

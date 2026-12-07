@@ -26,6 +26,13 @@ public class SerializedUnitInput {
     @Size(max = 30)
     private String conditionCode;
 
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private Integer batteryHealthPercent;
+
+    @Size(max = 80)
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private String screenCondition;
+
     @Size(max = 80)
     private String templateKeyOverride;
 
