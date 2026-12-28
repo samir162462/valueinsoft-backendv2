@@ -214,7 +214,7 @@ public class InventoryTemplateMetadataService {
                 ORDER BY template.display_name ASC, binding.display_order ASC, attribute.display_name ASC
                 """.formatted(
                 TenantSqlIdentifiers.inventoryProductTemplateTable(companyId),
-                TenantSqlIdentifiers.inventoryTemplateAttributeTable(companyId),
+                TenantSqlIdentifiers.inventoryTemplateAttributeReadSource(companyId),
                 TenantSqlIdentifiers.inventoryAttributeDefinitionTable(companyId)
         );
 

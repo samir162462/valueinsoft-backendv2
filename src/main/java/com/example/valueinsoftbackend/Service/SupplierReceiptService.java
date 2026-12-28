@@ -13,7 +13,6 @@ import com.example.valueinsoftbackend.Model.Sales.SupplierReceipt;
 import com.example.valueinsoftbackend.Model.Response.SupplierReceiptsPageResponse;
 import com.example.valueinsoftbackend.util.TenantSqlIdentifiers;
 import org.springframework.http.HttpStatus;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -32,25 +31,26 @@ public class SupplierReceiptService {
     private final DBMSupplierReceipt supplierReceiptRepository;
     private final FinanceOperationalPostingService financeOperationalPostingService;
     private final ApOpenItemService apOpenItemService;
-    private final boolean legacyWritesEnabled;
 
     public SupplierReceiptService(DBMSupplierReceipt supplierReceiptRepository,
                                   FinanceOperationalPostingService financeOperationalPostingService,
-                                  ApOpenItemService apOpenItemService,
-                                  @Value("${finance.openitems.legacy-writes.enabled:true}") boolean legacyWritesEnabled) {
+                                  ApOpenItemService apOpenItemService) {
         this.supplierReceiptRepository = supplierReceiptRepository;
         this.financeOperationalPostingService = financeOperationalPostingService;
         this.apOpenItemService = apOpenItemService;
-        this.legacyWritesEnabled = legacyWritesEnabled;
     }
 
-    public List<SupplierReceipt> getSupplierReceipts(int companyId, int supplierId) {
+    public List<Integer> companyBranches(int companyId) {
+        return supplierReceiptRepository.companyBranches(companyId);
+    }
+
+    public List<SupplierReceipt> getSupplierReceipts(int companyId, int supplierId, Integer branchId) {
         return getSupplierReceiptsPage(
-                companyId, supplierId, null, null, MAX_HISTORY_PAGE_SIZE).items();
+                companyId, supplierId, branchId, null, null, MAX_HISTORY_PAGE_SIZE).items();
     }
 
     public SupplierReceiptsPageResponse getSupplierReceiptsPage(int companyId,
-                                                                int supplierId,
+                                                                int supplierId, Integer branchId,
                                                                 Instant beforeTime,
                                                                 Integer beforeId,
                                                                 Integer size) {
@@ -63,12 +63,12 @@ public class SupplierReceiptService {
         int pageSize = size == null ? DEFAULT_HISTORY_PAGE_SIZE : Math.max(1, Math.min(size, MAX_HISTORY_PAGE_SIZE));
         Timestamp cursorTime = beforeTime == null ? null : Timestamp.from(beforeTime);
         List<SupplierReceipt> rows = supplierReceiptRepository.findSupplierReceiptsPage(
-                companyId, supplierId, cursorTime, beforeId, pageSize + 1);
+                companyId, supplierId, branchId, cursorTime, beforeId, pageSize + 1);
         boolean hasMore = rows.size() > pageSize;
         List<SupplierReceipt> items = List.copyOf(hasMore ? rows.subList(0, pageSize) : rows);
         SupplierReceipt last = items.isEmpty() ? null : items.get(items.size() - 1);
         DBMSupplierReceipt.SupplierReceiptTotals totals =
-                supplierReceiptRepository.getSupplierReceiptTotals(companyId, supplierId);
+                supplierReceiptRepository.getSupplierReceiptTotals(companyId, supplierId, branchId);
         return new SupplierReceiptsPageResponse(
                 items,
                 hasMore ? last.getReceiptTime().toInstant() : null,
@@ -85,6 +85,17 @@ public class SupplierReceiptService {
         if (request.getRemainingAmount() != null) {
             log.info("Ignoring client-supplied remainingAmount for company {} branch {} supplier {}; server computes it",
                     companyId, request.getBranchId(), request.getSupplierId());
+        }
+
+        String key = request.getIdempotencyKey();
+        if (key != null && !key.isBlank()) {
+            if (key.trim().length() > 256) {
+                throw new ApiException(HttpStatus.BAD_REQUEST, "PAYMENT_KEY_TOO_LONG", "Payment key exceeds 256 characters");
+            }
+            if (!supplierReceiptRepository.claimPayment(companyId, request.getBranchId(), request.getSupplierId(), key.trim())) {
+                throw new ApiException(HttpStatus.CONFLICT, "SUPPLIER_PAYMENT_DUPLICATE",
+                        "Payment already recorded. Refresh the supplier statement before paying again.");
+            }
         }
 
         BigDecimal beforeRemaining = apOpenItemService.purchaseRemaining(
@@ -113,20 +124,10 @@ public class SupplierReceiptService {
         String currency = request.getCurrencyCode() == null || request.getCurrencyCode().isBlank()
                 ? apOpenItemService.companyCurrency(companyId)
                 : request.getCurrencyCode().trim().toUpperCase();
-        OpenItemsWriteModels.AllocationResult allocationResult = apOpenItemService.allocateReceipt(
+        apOpenItemService.allocateReceipt(
                 companyId, request.getBranchId(), request.getSupplierId(), created.getSrId(),
                 new OpenItemsWriteModels.AllocationCommand(currency, request.getIdempotencyKey(), request.getAllocations()),
                 request.getUserRecived().trim());
-        serverRemaining = apOpenItemService.purchaseRemaining(
-                companyId, request.getBranchId(), request.getSupplierId(), request.getTransId());
-
-        if (legacyWritesEnabled) {
-            int inventoryRows = supplierReceiptRepository.updateInventoryRemainingAmount(
-                    companyId, request.getBranchId(), request.getTransId(), serverRemaining);
-            int supplierRows = supplierReceiptRepository.decrementSupplierRemaining(
-                    companyId, request.getBranchId(), request.getSupplierId(), allocationResult.allocatedAmount());
-            supplierReceiptRepository.verifyDependentRows(inventoryRows, supplierRows);
-        }
         enrichFinanceSupplierReceipt(companyId, created);
 
         log.info(

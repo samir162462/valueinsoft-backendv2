@@ -109,7 +109,7 @@ public class OpenItemsWriteController {
             @PathVariable @Positive long allocationId,
             @RequestBody(required = false) Map<String, String> body, Principal principal) {
         auth(principal, companyId, branchId, "suppliers.openitems.allocate");
-        return ap.reverseAllocation(companyId, allocationId, body == null ? null : body.get("idempotencyKey"), principal.getName());
+        return ap.reverseAllocation(companyId, branchId, allocationId, body == null ? null : body.get("idempotencyKey"), principal.getName());
     }
 
     @PostMapping("/suppliers/{companyId}/{branchId}/receipts/{receiptId}/reverse")
@@ -118,7 +118,7 @@ public class OpenItemsWriteController {
                                        @PathVariable @Positive int receiptId,
                                        @RequestBody(required = false) Map<String, String> body, Principal principal) {
         auth(principal, companyId, branchId, "suppliers.openitems.allocate");
-        ap.reverseReceipt(companyId, receiptId, body == null ? null : body.get("reason"), principal.getName());
+        ap.reverseReceipt(companyId, branchId, receiptId, body == null ? null : body.get("reason"), principal.getName());
     }
 
     @PostMapping("/suppliers/{companyId}/{branchId}/open-items/{openItemId}/reverse")
@@ -126,7 +126,7 @@ public class OpenItemsWriteController {
     public void reverseSupplierOpenItem(@PathVariable @Positive int companyId, @PathVariable @Positive int branchId,
                                         @PathVariable @Positive long openItemId, Principal principal) {
         auth(principal, companyId, branchId, "suppliers.debitnote.reverse");
-        ap.reverseOpenItem(companyId, openItemId, principal.getName());
+        ap.reverseOpenItem(companyId, branchId, openItemId, principal.getName());
     }
 
     @PostMapping("/suppliers/{companyId}/debit-notes")
@@ -152,7 +152,7 @@ public class OpenItemsWriteController {
     public void reverseDebitNote(@PathVariable @Positive int companyId, @PathVariable @Positive int branchId,
                                  @PathVariable @Positive long noteId, Principal principal) {
         auth(principal, companyId, branchId, "suppliers.debitnote.reverse");
-        debitNotes.reverse(companyId, noteId, principal.getName());
+        debitNotes.reverse(companyId, branchId, noteId, principal.getName());
     }
 
     private void auth(Principal principal, int companyId, int branchId, String capability) {

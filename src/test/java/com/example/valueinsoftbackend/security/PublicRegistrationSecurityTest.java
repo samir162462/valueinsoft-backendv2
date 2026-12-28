@@ -114,6 +114,15 @@ class PublicRegistrationSecurityTest {
         return "{\"userName\":\"newbie\",\"userPassword\":\"test-password\",\"email\":\"newbie@example.test\","
                 + "\"firstName\":\"First\",\"lastName\":\"Last\",\"userPhone\":\"123\"" + fields + "}";
     }
+    @Test
+    void shortPasswordNeverReachesPersistence() throws Exception {
+        mvc.perform(post("/users/saveNewUser").contentType("application/json")
+                .content(signup("").replace("test-password", "1234567")))
+                .andExpect(status().isBadRequest());
+        verify(users, never()).addUser(anyString(), anyString(), anyString(), anyString(), anyString(),
+                anyString(), anyInt(), anyString(), anyInt(), nullable(String.class));
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {",\"userRole\":\"Owner\"", ",\"role\":\"Owner\"",
             ",\"userRole\":\"Admin\"", ",\"branchId\":11", ",\"branchId\":22", ",\"branchId\":-1"})

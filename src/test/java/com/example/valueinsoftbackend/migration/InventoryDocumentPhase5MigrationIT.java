@@ -279,14 +279,14 @@ class InventoryDocumentPhase5MigrationIT {
             assertSqlState(CHECK_VIOLATION, () -> execute(connection, """
                     UPDATE %s.inventory_document
                     SET status = 'COMPLETED', version = version + 1
-                    WHERE document_id = %d
+                    WHERE document_id = %s
                     """.formatted(SCHEMA, completedDocumentId)));
             assertSqlState(CHECK_VIOLATION, () -> execute(connection, """
                     UPDATE %s.inventory_document
                     SET status = 'COMPLETED',
                         completion_snapshot = '[]'::jsonb,
                         version = version + 1
-                    WHERE document_id = %d
+                    WHERE document_id = %s
                     """.formatted(SCHEMA, completedDocumentId)));
             completeDocument(
                     connection,
@@ -326,22 +326,22 @@ class InventoryDocumentPhase5MigrationIT {
             assertSqlState(TRIGGER_REJECTION, () -> execute(connection, """
                     UPDATE %s.inventory_document
                     SET notes = 'must fail'
-                    WHERE document_id = %d
+                    WHERE document_id = %s
                     """.formatted(SCHEMA, documentId)));
             assertSqlState(TRIGGER_REJECTION, () -> execute(connection, """
                     DELETE FROM %s.inventory_document
-                    WHERE document_id = %d
+                    WHERE document_id = %s
                     """.formatted(SCHEMA, documentId)));
             assertSqlState(TRIGGER_REJECTION, () -> execute(connection, """
                     UPDATE %s.inventory_document_line
                     SET requested_quantity = requested_quantity + 1
-                    WHERE document_id = %d
+                    WHERE document_id = %s
                     """.formatted(SCHEMA, documentId)));
             assertSqlState(TRIGGER_REJECTION, () ->
                     insertLine(connection, SCHEMA, COMPANY_ID, documentId, 2, PRODUCT_ID));
             assertSqlState(TRIGGER_REJECTION, () -> execute(connection, """
                     DELETE FROM %s.inventory_document_line
-                    WHERE document_id = %d
+                    WHERE document_id = %s
                     """.formatted(SCHEMA, documentId)));
         }
     }
@@ -366,7 +366,7 @@ class InventoryDocumentPhase5MigrationIT {
                         company_id, document_id, action, from_status, to_status,
                         actor_name, reason
                     ) VALUES (
-                        %d, %d, 'SUBMITTED', 'DRAFT', 'PENDING_APPROVAL',
+                        %s, %s, 'SUBMITTED', 'DRAFT', 'PENDING_APPROVAL',
                         'phase5-it', 'initial reason'
                     )
                     """.formatted(SCHEMA, COMPANY_ID, documentId));
@@ -375,7 +375,7 @@ class InventoryDocumentPhase5MigrationIT {
                         company_id, document_id, event_type, from_status, to_status,
                         actor_name, metadata
                     ) VALUES (
-                        %d, %d, 'CREATED', NULL, 'DRAFT',
+                        %s, %s, 'CREATED', NULL, 'DRAFT',
                         'phase5-it', '{}'::jsonb
                     )
                     """.formatted(SCHEMA, COMPANY_ID, documentId));
@@ -383,20 +383,20 @@ class InventoryDocumentPhase5MigrationIT {
             assertSqlState(TRIGGER_REJECTION, () -> execute(connection, """
                     UPDATE %s.inventory_document_approval
                     SET reason = 'must fail'
-                    WHERE document_id = %d
+                    WHERE document_id = %s
                     """.formatted(SCHEMA, documentId)));
             assertSqlState(TRIGGER_REJECTION, () -> execute(connection, """
                     DELETE FROM %s.inventory_document_approval
-                    WHERE document_id = %d
+                    WHERE document_id = %s
                     """.formatted(SCHEMA, documentId)));
             assertSqlState(TRIGGER_REJECTION, () -> execute(connection, """
                     UPDATE %s.inventory_document_activity
                     SET reason = 'must fail'
-                    WHERE document_id = %d
+                    WHERE document_id = %s
                     """.formatted(SCHEMA, documentId)));
             assertSqlState(TRIGGER_REJECTION, () -> execute(connection, """
                     DELETE FROM %s.inventory_document_activity
-                    WHERE document_id = %d
+                    WHERE document_id = %s
                     """.formatted(SCHEMA, documentId)));
         }
     }
@@ -419,7 +419,7 @@ class InventoryDocumentPhase5MigrationIT {
             assertSqlState(CHECK_VIOLATION, () -> execute(connection, """
                     UPDATE %s.inventory_document
                     SET status = 'IN_PROGRESS', version = version + 1
-                    WHERE document_id = %d
+                    WHERE document_id = %s
                     """.formatted(SCHEMA, originalId)));
 
             transitionToInProgress(connection, SCHEMA, originalId);
@@ -433,7 +433,7 @@ class InventoryDocumentPhase5MigrationIT {
             assertSqlState(CHECK_VIOLATION, () -> execute(connection, """
                     UPDATE %s.inventory_document
                     SET status = 'REVERSED', version = version + 1
-                    WHERE document_id = %d
+                    WHERE document_id = %s
                     """.formatted(SCHEMA, originalId)));
 
             long reversalId = insertReversalDocument(
@@ -457,7 +457,7 @@ class InventoryDocumentPhase5MigrationIT {
                     SET status = 'REVERSED',
                         updated_at = NOW(),
                         version = version + 1
-                    WHERE document_id = %d
+                    WHERE document_id = %s
                     """.formatted(SCHEMA, originalId)));
         }
     }
@@ -658,12 +658,12 @@ class InventoryDocumentPhase5MigrationIT {
         assertEquals(1, executeUpdate(connection, """
                 UPDATE %s.inventory_document
                 SET status = 'APPROVED', version = version + 1
-                WHERE document_id = %d
+                WHERE document_id = %s
                 """.formatted(schema, documentId)));
         assertEquals(1, executeUpdate(connection, """
                 UPDATE %s.inventory_document
                 SET status = 'IN_PROGRESS', version = version + 1
-                WHERE document_id = %d
+                WHERE document_id = %s
                 """.formatted(schema, documentId)));
     }
 

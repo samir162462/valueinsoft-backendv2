@@ -119,6 +119,7 @@ class OpenItemsMigrationIT {
                 s.execute("SELECT public.ensure_ap_open_items_foundation_for_tenant('" + SCHEMA + "', " + COMPANY_ID + ")");
                 s.execute("SELECT public.ensure_receipt_hardening_for_tenant('" + SCHEMA + "', " + COMPANY_ID + ")");
                 s.execute("SELECT public.ensure_credit_debit_notes_for_tenant('" + SCHEMA + "', " + COMPANY_ID + ")");
+                s.execute("SELECT public.ensure_supplier_receivables_for_tenant('" + SCHEMA + "', " + COMPANY_ID + ")");
             }
         }
     }
@@ -510,35 +511,48 @@ class OpenItemsMigrationIT {
             for (int i = 0; i < receiptIds.length; i++) receiptIds[i] = insertReceipt(c, clientId, "2");
         }
 
-        DriverManagerDataSource dataSource = new DriverManagerDataSource(
-                POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
-        DbArOpenItem repository = new DbArOpenItem(new NamedParameterJdbcTemplate(dataSource));
-        ArOpenItemService service = new ArOpenItemService(repository,
-                org.mockito.Mockito.mock(com.example.valueinsoftbackend.Service.finance.FinanceOperationalPostingService.class));
-        TransactionTemplate transaction = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
         long deadlocksBefore = databaseDeadlocks();
-        CyclicBarrier start = new CyclicBarrier(receiptIds.length);
-        AtomicInteger failures = new AtomicInteger();
-
-        try (ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor()) {
-            List<Future<?>> futures = new ArrayList<>();
-            for (int receiptId : receiptIds) {
-                futures.add(pool.submit(() -> {
-                    start.await();
-                    try {
-                        transaction.executeWithoutResult(ignored -> service.allocateReceipt(
-                                COMPANY_ID, BRANCH_ID, clientId, receiptId,
-                                new OpenItemsWriteModels.AllocationCommand("EGP", key(), List.of()), "phase8-soak"));
-                    } catch (RuntimeException exception) {
-                        failures.incrementAndGet();
-                    }
-                    return null;
-                }));
+        // Establish all connections before the barrier so this measures FIFO contention,
+        // independent of the operating system's TCP connection backlog.
+        try (var dataSource = new com.zaxxer.hikari.HikariDataSource()) {
+            dataSource.setJdbcUrl(POSTGRES.getJdbcUrl());
+            dataSource.setUsername(POSTGRES.getUsername());
+            dataSource.setPassword(POSTGRES.getPassword());
+            dataSource.setMaximumPoolSize(receiptIds.length);
+            dataSource.setMinimumIdle(0);
+            List<Connection> warmup = new ArrayList<>();
+            try {
+                for (int i = 0; i < receiptIds.length; i++) warmup.add(dataSource.getConnection());
+            } finally {
+                for (Connection connection : warmup) connection.close();
             }
-            for (Future<?> future : futures) future.get();
-        }
+            DbArOpenItem repository = new DbArOpenItem(new NamedParameterJdbcTemplate(dataSource));
+            ArOpenItemService service = new ArOpenItemService(repository,
+                    org.mockito.Mockito.mock(com.example.valueinsoftbackend.Service.finance.FinanceOperationalPostingService.class));
+            TransactionTemplate transaction = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
+            CyclicBarrier start = new CyclicBarrier(receiptIds.length);
+            var failures = new java.util.concurrent.ConcurrentLinkedQueue<RuntimeException>();
 
-        assertEquals(0, failures.get(), "Every serialized FIFO allocation must succeed");
+            try (ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor()) {
+                List<Future<?>> futures = new ArrayList<>();
+                for (int receiptId : receiptIds) {
+                    futures.add(pool.submit(() -> {
+                        start.await();
+                        try {
+                            transaction.executeWithoutResult(ignored -> service.allocateReceipt(
+                                    COMPANY_ID, BRANCH_ID, clientId, receiptId,
+                                    new OpenItemsWriteModels.AllocationCommand("EGP", key(), List.of()), "phase8-soak"));
+                        } catch (RuntimeException exception) {
+                            failures.add(exception);
+                        }
+                        return null;
+                    }));
+                }
+                for (Future<?> future : futures) future.get();
+            }
+
+            assertTrue(failures.isEmpty(), () -> "FIFO allocations failed: " + failures);
+        }
         assertEquals(deadlocksBefore, databaseDeadlocks(), "The soak must not increase PostgreSQL deadlocks");
         try (Connection c = connect(); Statement s = c.createStatement(); ResultSet rs = s.executeQuery(
                 "SELECT SUM(settled_amount), SUM(remaining_amount) FROM " + SCHEMA

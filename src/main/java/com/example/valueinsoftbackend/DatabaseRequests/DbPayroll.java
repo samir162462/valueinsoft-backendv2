@@ -626,10 +626,26 @@ public class DbPayroll {
                 adjustment.getUpdatedBy());
     }
 
+    public int applyAdjustment(int companyId, long id, long runId, String actor) {
+        return jdbcTemplate.update("UPDATE " + TenantSqlIdentifiers.payrollAdjustmentTable(companyId) +
+                " SET payroll_run_id = ?, status = 'APPLIED', updated_at = CURRENT_TIMESTAMP, updated_by = ?" +
+                " WHERE company_id = ? AND id = ? AND status = 'APPROVED' AND payroll_run_id IS NULL",
+                runId, actor, companyId, id);
+    }
+
+    public void releaseAdjustments(int companyId, long runId, String actor) {
+        jdbcTemplate.update("UPDATE " + TenantSqlIdentifiers.payrollAdjustmentTable(companyId) +
+                " SET payroll_run_id = NULL, status = 'APPROVED', updated_at = CURRENT_TIMESTAMP, updated_by = ?" +
+                " WHERE company_id = ? AND payroll_run_id = ? AND status = 'APPLIED'",
+                actor, companyId, runId);
+    }
+
     public int updateAdjustment(PayrollAdjustment adjustment) {
         String sql = "UPDATE " + TenantSqlIdentifiers.payrollAdjustmentTable(adjustment.getCompanyId()) +
                 " SET branch_id = ?, payroll_run_id = ?, adjustment_type = ?, adjustment_code = ?, description = ?, amount = ?, effective_date = ?, " +
-                "status = ?, approved_by = ?, approved_at = ?, updated_at = CURRENT_TIMESTAMP, updated_by = ? WHERE company_id = ? AND id = ?";
+                "status = ?, approved_by = ?, approved_at = ?, updated_at = CURRENT_TIMESTAMP, updated_by = ? WHERE company_id = ? AND id = ?" +
+                " AND payroll_run_id IS NULL AND status IN " +
+                ("CANCELLED".equals(adjustment.getStatus()) ? "('PENDING', 'APPROVED')" : "('PENDING')");
         return jdbcTemplate.update(sql,
                 adjustment.getBranchId(),
                 adjustment.getPayrollRunId(),
@@ -655,6 +671,12 @@ public class DbPayroll {
                 runMapper,
                 companyId,
                 id);
+    }
+
+    public List<Integer> companyBranchIds(int companyId) {
+        return jdbcTemplate.queryForList(
+                "SELECT \"branchId\" FROM public.\"Branch\" WHERE \"companyId\" = ? ORDER BY \"branchId\"",
+                Integer.class, companyId);
     }
 
     public List<PayrollRun> listRuns(int companyId, Integer branchId, String status) {

@@ -40,7 +40,8 @@ class PosOfflineSyncServiceOperationalTest {
                 mock(OfflineSingleOrderProcessor.class),
                 mock(OfflineOrderValidationProcessor.class),
                 mock(OfflineOrderPostingProcessor.class),
-                new OfflinePosProperties());
+                new OfflinePosProperties(),
+                mock(org.springframework.transaction.support.TransactionTemplate.class));
     }
 
     @Test

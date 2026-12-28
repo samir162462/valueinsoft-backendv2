@@ -17,6 +17,10 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import org.springframework.transaction.support.SimpleTransactionStatus;
+import org.springframework.transaction.support.TransactionCallback;
+import org.springframework.transaction.support.TransactionTemplate;
+
 import java.time.Instant;
 import java.util.Collections;
 import java.util.Optional;
@@ -43,6 +47,9 @@ class PosOfflineSyncServiceTest {
     @Mock private OfflineOrderPostingProcessor postingProcessor;
     @Mock private OfflinePosProperties props;
 
+    @Mock
+    private TransactionTemplate intake;
+
     @InjectMocks
     private PosOfflineSyncService syncService;
 
@@ -52,6 +59,9 @@ class PosOfflineSyncServiceTest {
 
     @BeforeEach
     void setUp() {
+        lenient().when(intake.execute(org.mockito.ArgumentMatchers.<TransactionCallback<Long>>any()))
+                .thenAnswer(call -> call.<TransactionCallback<Long>>getArgument(0)
+                        .doInTransaction(new SimpleTransactionStatus()));
         lenient().when(props.isAllowOfflineSync()).thenReturn(true);
         lenient().when(props.getMaxOrdersPerBatch()).thenReturn(100);
     }

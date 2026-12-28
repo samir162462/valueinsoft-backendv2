@@ -35,7 +35,7 @@ public class InventoryCatalogRepository {
         String productTable = TenantSqlIdentifiers.inventoryProductTable(companyId);
         String branchProductTable = TenantSqlIdentifiers.inventoryBranchProductTable(companyId);
         String attributeTable = TenantSqlIdentifiers.inventoryAttributeDefinitionTable(companyId);
-        String templateAttributeTable = TenantSqlIdentifiers.inventoryTemplateAttributeTable(companyId);
+        String templateAttributeTable = TenantSqlIdentifiers.inventoryTemplateAttributeReadSource(companyId);
         MapSqlParameterSource params = new MapSqlParameterSource("branchId", branchId).addValue("tenantId", companyId);
         String branchActivityFilter = """
                 AND (NOT EXISTS(SELECT 1 FROM public.catalog_activity_profile WHERE tenant_id=:tenantId)
@@ -315,7 +315,7 @@ public class InventoryCatalogRepository {
     public List<String> requiredAttributeKeys(int companyId, String templateKey) {
         String definitions = TenantSqlIdentifiers.inventoryAttributeDefinitionTable(companyId);
         String templates = TenantSqlIdentifiers.inventoryProductTemplateTable(companyId);
-        String bindings = TenantSqlIdentifiers.inventoryTemplateAttributeTable(companyId);
+        String bindings = TenantSqlIdentifiers.inventoryTemplateAttributeReadSource(companyId);
         return jdbc.queryForList(
                 "SELECT definition.attribute_key FROM " + bindings + " binding " +
                         "JOIN " + templates + " template ON template.template_id=binding.template_id " +
@@ -547,7 +547,9 @@ public class InventoryCatalogRepository {
         String definitions = TenantSqlIdentifiers.inventoryAttributeDefinitionTable(companyId);
         Map<String, Object> result = new LinkedHashMap<>();
         jdbc.query(
-                "SELECT definition.attribute_key,value.value_jsonb FROM " + values + " value JOIN " + definitions +
+                "SELECT definition.attribute_key, COALESCE(NULLIF(value.value_jsonb, 'null'::jsonb), " +
+                        "to_jsonb(value.value_text), to_jsonb(value.value_number), " +
+                        "to_jsonb(value.value_boolean), to_jsonb(value.value_date)) FROM " + values + " value JOIN " + definitions +
                         " definition ON definition.attribute_id=value.attribute_id WHERE value.product_id=:productId",
                 new MapSqlParameterSource("productId", productId),
                 rs -> {

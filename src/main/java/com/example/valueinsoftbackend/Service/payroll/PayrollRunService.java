@@ -94,6 +94,7 @@ public class PayrollRunService {
     public PayrollRun recalculate(String actor, int companyId, long runId) {
         PayrollRun run = get(companyId, runId);
         validationService.validateRunEditable(run.getStatus());
+        dbPayroll.releaseAdjustments(companyId, runId, actor);
         dbPayroll.deleteRunLinesByRun(companyId, runId);
         PayrollRun updated = calculateAndPersist(actor, run, "CALCULATED");
         auditService.record(companyId, updated.getBranchId(), "payroll_run", String.valueOf(runId),
@@ -119,6 +120,7 @@ public class PayrollRunService {
     public PayrollRun cancel(String actor, int companyId, long runId) {
         PayrollRun run = get(companyId, runId);
         stateMachineService.assertTransition(run.getStatus(), "CANCELLED");
+        dbPayroll.releaseAdjustments(companyId, runId, actor);
         run.setStatus("CANCELLED");
         run.setUpdatedBy(actor);
         updateRunOrConflict(run);
@@ -141,6 +143,7 @@ public class PayrollRunService {
     public PayrollRun reverse(String actor, int companyId, long runId) {
         PayrollRun run = get(companyId, runId);
         stateMachineService.assertTransition(run.getStatus(), "REVERSED");
+        dbPayroll.releaseAdjustments(companyId, runId, actor);
         run.setStatus("REVERSED");
         run.setUpdatedBy(actor);
         updateRunOrConflict(run);
@@ -176,6 +179,13 @@ public class PayrollRunService {
         BigDecimal net = lines.stream().map(PayrollRunLine::getNetSalary).reduce(BigDecimal.ZERO, BigDecimal::add);
 
         for (PayrollCalculationService.CalculatedPayrollLine calculation : calculations) {
+            // Claim only the adjustments in this snapshot, in the same transaction as the lines.
+            for (long adjustmentId : calculation.adjustmentIds()) {
+                if (dbPayroll.applyAdjustment(run.getCompanyId(), adjustmentId, run.getId(), actor) != 1) {
+                    throw new ApiException(HttpStatus.CONFLICT, "PAYROLL_ADJUSTMENT_CHANGED",
+                            "An adjustment changed during calculation. Recalculate the payroll run.");
+                }
+            }
             PayrollRunLine line = calculation.line();
             line.setPayrollRunId(run.getId());
             long runLineId = dbPayroll.createRunLine(line);

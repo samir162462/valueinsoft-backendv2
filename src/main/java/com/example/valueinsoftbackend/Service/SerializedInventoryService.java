@@ -725,7 +725,7 @@ public class SerializedInventoryService {
             }
 
             String idempotencyBase = buildUnitIdempotencyKey(request.getIdempotencyKey(), unit.getUnitIdentifier());
-            stockMovementRepository.insertMovement(buildTransferMovement(
+            recordTransferLeg(buildTransferMovement(
                     companyId,
                     fromBranchId,
                     productId,
@@ -737,7 +737,7 @@ public class SerializedInventoryService {
                     request.getActorName(),
                     appendSuffix(idempotencyBase, ":out")
             ));
-            stockMovementRepository.insertMovement(buildTransferMovement(
+            recordTransferLeg(buildTransferMovement(
                     companyId,
                     toBranchId,
                     productId,
@@ -749,6 +749,15 @@ public class SerializedInventoryService {
                     request.getActorName(),
                     appendSuffix(idempotencyBase, ":in")
             ));
+        }
+        workspaceCommandGateway.transferBalance((int) companyId, (int) fromBranchId, (int) toBranchId,
+                productId, uniqueUnitIds.size());
+    }
+
+    private void recordTransferLeg(InventoryStockMovement movement) {
+        if (stockMovementRepository.insertMovement(movement) == 0
+                || stockMovementRepository.insertHistoryLedgerMovement(movement, 0, null, 0) == 0) {
+            throw new ApiException(HttpStatus.CONFLICT, "SERIALIZED_TRANSFER_CONFLICT", "Transfer already recorded");
         }
     }
 

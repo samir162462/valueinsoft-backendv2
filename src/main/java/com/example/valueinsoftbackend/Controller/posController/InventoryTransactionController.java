@@ -132,6 +132,10 @@ public class InventoryTransactionController {
                 (int) body.getFromBranchId(),
                 "inventory.adjustment.create"
         );
+        authorizationService.assertAuthenticatedCapability(
+                principal.getName(), Math.toIntExact(body.getCompanyId()),
+                Math.toIntExact(body.getToBranchId()), "inventory.adjustment.create");
+        body.setActorName(principal.getName());
         serializedInventoryService.transferSerializedUnits(body);
         return ResponseEntity.status(HttpStatus.ACCEPTED).body("{\"title\" : \"serialized units transferred\"}");
     }

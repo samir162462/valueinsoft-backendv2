@@ -93,7 +93,7 @@ class DbPosShiftPeriodPagingTest {
 
         repository.summarizeBranchShifts(7, 11);
 
-        assertTrue(sql.getValue().contains("COUNT(*) FILTER (WHERE status = ''OPEN'')"));
+        assertTrue(sql.getValue().contains("COUNT(*) FILTER (WHERE status = 'OPEN')"));
         assertTrue(sql.getValue().contains("COALESCE(SUM(net_sales), 0)"));
         assertTrue(sql.getValue().contains("WHERE \"branchId\" = ?"));
     }

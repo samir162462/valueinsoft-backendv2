@@ -499,7 +499,7 @@ public class DbPosOrder {
 
     public int restoreInventoryQuantity(int productId, int quantity, int branchId, int companyId) {
         String sql = "UPDATE " + TenantSqlIdentifiers.inventoryBranchStockBalanceTable(companyId) + " " +
-                "SET quantity = quantity + ?, updated_at = CURRENT_TIMESTAMP " +
+                "SET quantity = quantity + ?, version = version + 1, updated_at = CURRENT_TIMESTAMP " +
                 "WHERE branch_id = ? AND product_id = ?";
         return jdbcTemplate.update(sql, quantity, branchId, productId);
     }
@@ -589,16 +589,15 @@ public class DbPosOrder {
 
     private void updateProductQuantities(Order order, int companyId) {
         String sql = "UPDATE " + TenantSqlIdentifiers.inventoryBranchStockBalanceTable(companyId) + " " +
-                "SET quantity = quantity - ?, updated_at = CURRENT_TIMESTAMP " +
-                "WHERE branch_id = ? AND product_id = ? AND quantity >= ?";
+                "SET quantity = quantity - ?, version = version + 1, updated_at = CURRENT_TIMESTAMP " +
+                "WHERE branch_id = ? AND product_id = ? AND quantity - reserved_qty >= ?";
 
         for (OrderDetails detail : order.getOrderDetails()) {
             if (detail.getProductId() <= 0) {
                 continue; // Skip inventory updates for non-inventory items (like Repair Fees)
             }
-            if (isSerializedProduct(companyId, detail.getProductId())) {
-                continue;
-            }
+            // Both tracking modes maintain a branch balance. Serialized units
+            // have already been locked and marked sold in this transaction.
             int updatedRows = jdbcTemplate.update(
                     sql,
                     detail.getQuantity(),
@@ -876,6 +875,9 @@ public class DbPosOrder {
             movement.setActorName(context.getSalesUser());
             movement.setNote("Returned serialized unit from order bounce back");
             stockMovementRepository.insertMovement(movement);
+        }
+        if (restoreInventoryQuantity(context.getProductId(), units.size(), branchId, companyId) != 1) {
+            throw new ApiException(HttpStatus.CONFLICT, "SERIALIZED_RETURN_CONFLICT", "Branch balance missing");
         }
     }
 

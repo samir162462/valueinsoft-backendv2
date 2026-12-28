@@ -529,7 +529,7 @@ public class DbPosProductCommandRepository {
                 WHERE template.template_key = :templateKey
                 """.formatted(
                         TenantSqlIdentifiers.inventoryAttributeDefinitionTable(companyId),
-                        TenantSqlIdentifiers.inventoryTemplateAttributeTable(companyId),
+                        TenantSqlIdentifiers.inventoryTemplateAttributeReadSource(companyId),
                         TenantSqlIdentifiers.inventoryProductTemplateTable(companyId)
                 ),
                 new MapSqlParameterSource().addValue("templateKey", templateKey)

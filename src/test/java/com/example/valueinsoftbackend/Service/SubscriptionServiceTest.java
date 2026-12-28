@@ -23,6 +23,16 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class SubscriptionServiceTest {
+    @Test
+    void egyptianBranchFeeDoesNotUseCompanyPlanPrice() {
+        var company = mock(com.example.valueinsoftbackend.Model.Company.class);
+        when(company.getEstablishPrice()).thenReturn(3999);
+        for (String currency : new String[]{"EGP", "le", " LE ", null}) {
+            when(company.getCurrency()).thenReturn(currency);
+            org.junit.jupiter.api.Assertions.assertEquals(java.math.BigDecimal.valueOf(500),
+                    SubscriptionService.resolveDefaultBranchSubscriptionAmount(company));
+        }
+    }
 
     @Test
     void successfulFirstBranchPaymentCompletesTenantOnboarding() {

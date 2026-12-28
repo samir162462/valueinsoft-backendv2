@@ -151,6 +151,7 @@ class InventoryWorkspaceIntegrationTest extends AbstractIntegrationTest {
                         .content(browsePayload()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data[0].productId").value(41))
+                .andExpect(jsonPath("$.data[0].baseUomCode").value("PCS"))
                 .andExpect(jsonPath("$.data[0].stockStatus").value("LOW_STOCK"))
                 .andExpect(jsonPath("$.data[0].buyPrice").doesNotExist())
                 .andExpect(jsonPath("$.data[0].marginPct").doesNotExist())
@@ -391,6 +392,7 @@ class InventoryWorkspaceIntegrationTest extends AbstractIntegrationTest {
                 "2026-01-15T10:00:00Z"
         );
         item.setSku("IP15-128-BLK");
+        item.setBaseUomCode("PCS");
         item.setAvailableQuantity(4);
         item.setIncomingQuantity(0);
         item.setForecastQuantity(4);

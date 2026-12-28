@@ -18,17 +18,30 @@ public final class InventoryDraftModels {
     private InventoryDraftModels() {
     }
 
+    // Spring MVC reads with Jackson 3, while the existing draft service hashes
+    // and persists Jackson 2 trees. Keep that conversion at the HTTP boundary.
+    public static final class PayloadReader extends tools.jackson.databind.ValueDeserializer<JsonNode> {
+        private static final com.fasterxml.jackson.databind.ObjectMapper MAPPER =
+                new com.fasterxml.jackson.databind.ObjectMapper();
+
+        @Override
+        public JsonNode deserialize(tools.jackson.core.JsonParser parser,
+                                    tools.jackson.databind.DeserializationContext context) {
+            return MAPPER.valueToTree(context.readValue(parser, Object.class));
+        }
+    }
+
     public record CreateRequest(
             @Positive int companyId,
             @Positive int branchId,
             @NotNull InventoryDraftKind draftKind,
-            @NotNull JsonNode payload,
+            @NotNull @tools.jackson.databind.annotation.JsonDeserialize(using = PayloadReader.class) JsonNode payload,
             @NotBlank @Size(max = 160) String idempotencyKey) {
     }
 
     public record UpdateRequest(
             @PositiveOrZero long expectedVersion,
-            @NotNull JsonNode payload,
+            @NotNull @tools.jackson.databind.annotation.JsonDeserialize(using = PayloadReader.class) JsonNode payload,
             @NotBlank @Size(max = 160) String idempotencyKey) {
     }
 

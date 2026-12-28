@@ -38,6 +38,7 @@ import java.util.Map;
 @Service
 @Slf4j
 public class SubscriptionService {
+    private static final BigDecimal EGP_BRANCH_FEE = BigDecimal.valueOf(500L);
 
     public record BranchBillingProvisioning(
             long branchSubscriptionId,
@@ -316,7 +317,11 @@ public class SubscriptionService {
         return branchSubscriptionId;
     }
 
-    private BigDecimal resolveDefaultBranchSubscriptionAmount(Company company) {
+    static BigDecimal resolveDefaultBranchSubscriptionAmount(Company company) {
+        // The EGP subscription is per branch, independent of the company plan price.
+        if ("EGP".equals(normalizeCurrency(company.getCurrency()))) {
+            return EGP_BRANCH_FEE;
+        }
         if (company.getEstablishPrice() > 0) {
             return BigDecimal.valueOf(company.getEstablishPrice());
         }
@@ -340,7 +345,7 @@ public class SubscriptionService {
         return company;
     }
 
-    private String normalizeCurrency(String currency) {
+    private static String normalizeCurrency(String currency) {
         if (currency == null || currency.isBlank()) {
             return "EGP";
         }

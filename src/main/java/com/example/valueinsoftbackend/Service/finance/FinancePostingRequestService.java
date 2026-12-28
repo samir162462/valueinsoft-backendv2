@@ -112,6 +112,17 @@ public class FinancePostingRequestService {
                                                            FinancePostingRequestCreateRequest request) {
         normalizeAndValidateCreateRequest(request);
 
+        // Legacy inventory and POS tables have independent sequences in each branch.
+        // Preserve the historical source key for retries of already posted documents.
+        if (request.getBranchId() != null && request.getSourceId().matches(
+                "(?:inventory-transaction|order|order-detail)-[0-9]+")) {
+            FinancePostingRequestItem legacy = dbFinancePostingRequest.findPostingRequestBySource(
+                    request.getCompanyId(), request.getSourceModule(), request.getSourceType(), request.getSourceId());
+            if (legacy == null || !java.util.Objects.equals(legacy.getBranchId(), request.getBranchId())) {
+                request.setSourceId("branch-" + request.getBranchId() + "-" + request.getSourceId());
+            }
+        }
+
         String payloadJson = serializePayload(request.getRequestPayload());
         String requestHash = hashCanonicalRequest(request, payloadJson);
         FinancePostingRequestItem existing = dbFinancePostingRequest.findPostingRequestBySource(

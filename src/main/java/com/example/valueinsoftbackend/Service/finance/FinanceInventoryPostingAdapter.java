@@ -115,7 +115,11 @@ public class FinanceInventoryPostingAdapter implements FinancePostingAdapter {
 
         ArrayList<DbFinanceJournal.PostedSourceJournalLineCommand> lines = new ArrayList<>();
         FinanceAccountMappingItem inventoryMapping = resolveMapping(request, "inventory.asset");
-        FinanceAccountMappingItem offsetMapping = resolveMapping(request, offsetMappingKey(direction, request));
+        boolean reversingDamage = "increase".equals(direction)
+                && "inventory_adjustment".equals(request.getSourceType())
+                && "DAMAGE_REVERSAL".equalsIgnoreCase(reasonCode);
+        FinanceAccountMappingItem offsetMapping = resolveMapping(request,
+                reversingDamage ? "inventory.damage_expense" : offsetMappingKey(direction, request));
         for (InventoryAdjustmentLine adjustmentLine : adjustmentLines) {
             if ("increase".equals(direction)) {
                 lines.add(debitLine(
@@ -129,7 +133,7 @@ public class FinanceInventoryPostingAdapter implements FinancePostingAdapter {
                         offsetMapping,
                         request,
                         adjustmentLine.amount(),
-                        "Inventory adjustment gain",
+                        reversingDamage ? "Inventory damage reversal" : "Inventory adjustment gain",
                         adjustmentLine.productId(),
                         adjustmentLine.inventoryMovementId()));
             } else {

@@ -41,6 +41,15 @@ public class SupplierReceiptController {
         this.notificationPilotIntegrationService = notificationPilotIntegrationService;
     }
 
+    private void authorizeHistory(Principal principal, int companyId, Integer branchId) {
+        authorizationService.assertAuthenticatedCapability(principal.getName(), companyId, branchId, "finance.entry.read");
+        if (branchId == null) {
+            for (int branch : supplierReceiptService.companyBranches(companyId)) {
+                authorizationService.assertAuthenticatedCapability(principal.getName(), companyId, branch, "finance.entry.read");
+            }
+        }
+    }
+
     @RequestMapping(value = "/retrieve/{companyId}/{supplierId}", method = RequestMethod.GET)
     @Deprecated(forRemoval = true)
     @EndpointOwnership(
@@ -52,19 +61,15 @@ public class SupplierReceiptController {
     )
     public ResponseEntity<Object> supplierReceipts(@PathVariable @Positive int companyId,
                                                    @PathVariable @Positive int supplierId,
+                                                   @RequestParam(required = false) @Positive Integer branchId,
                                                    Principal principal) {
-        authorizationService.assertAuthenticatedCapability(
-                principal.getName(),
-                companyId,
-                null,
-                "finance.entry.read"
-        );
-        String successor = "/SR/v2/" + companyId + "/" + supplierId + "?size=200";
+        authorizeHistory(principal, companyId, branchId);
+        String successor = "/SR/v2/" + companyId + "/" + supplierId + "?size=200" + (branchId == null ? "" : "&branchId=" + branchId);
         return ResponseEntity.ok()
                 .header("Deprecation", "true")
                 .header("Sunset", "Wed, 30 Sep 2026 23:59:59 GMT")
                 .header("Link", "<" + successor + ">; rel=\"successor-version\"")
-                .body(supplierReceiptService.getSupplierReceipts(companyId, supplierId));
+                .body(supplierReceiptService.getSupplierReceipts(companyId, supplierId, branchId));
     }
 
     @GetMapping("/v2/{companyId}/{supplierId}")
@@ -77,15 +82,15 @@ public class SupplierReceiptController {
     public SupplierReceiptsPageResponse supplierReceiptsPage(
             @PathVariable @Positive int companyId,
             @PathVariable @Positive int supplierId,
+            @RequestParam(required = false) @Positive Integer branchId,
             @RequestParam(required = false)
             @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant beforeTime,
             @RequestParam(required = false) @Positive Integer beforeId,
             @RequestParam(required = false) @Positive Integer size,
             Principal principal) {
-        authorizationService.assertAuthenticatedCapability(
-                principal.getName(), companyId, null, "finance.entry.read");
+        authorizeHistory(principal, companyId, branchId);
         return supplierReceiptService.getSupplierReceiptsPage(
-                companyId, supplierId, beforeTime, beforeId, size);
+                companyId, supplierId, branchId, beforeTime, beforeId, size);
     }
 
     @RequestMapping(value = "/add/{companyId}", method = RequestMethod.POST)

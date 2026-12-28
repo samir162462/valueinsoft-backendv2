@@ -81,13 +81,13 @@ public class DbCompany {
     }
 
     public Company getCompanyAndBranchesByUserName(String userName) {
-        String sql = "SELECT b.\"companyId\", u.\"branchId\" " +
+        String sql = "SELECT b.\"companyId\", u.\"branchId\", u.id " +
                 "FROM public.users u " +
                 "JOIN public.\"Branch\" b ON u.\"branchId\" = b.\"branchId\" " +
                 "WHERE u.\"userName\" = ?";
         List<int[]> mappings = jdbcTemplate.query(
                 sql,
-                (rs, rowNum) -> new int[]{rs.getInt("companyId"), rs.getInt("branchId")},
+                (rs, rowNum) -> new int[]{rs.getInt("companyId"), rs.getInt("branchId"), rs.getInt("id")},
                 userName
         );
 
@@ -102,6 +102,10 @@ public class DbCompany {
             return null;
         }
 
+        // Only the recorded owner can bootstrap all branches via the legacy login path.
+        if (company.getOwnerId() == mappings.get(0)[2]) {
+            return company;
+        }
         ArrayList<Branch> selectedBranches = new ArrayList<>();
         for (Branch branch : company.getBranchList()) {
             if (branch.getBranchID() == branchId) {

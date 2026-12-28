@@ -26,14 +26,14 @@ class SupplierReceiptControllerPagingTest {
         Instant before = Instant.parse("2026-08-19T08:00:00Z");
         SupplierReceiptsPageResponse expected = new SupplierReceiptsPageResponse(
                 List.of(), null, null, false, 50, 0, BigDecimal.ZERO);
-        when(service.getSupplierReceiptsPage(7, 22, before, 500, 50)).thenReturn(expected);
+        when(service.getSupplierReceiptsPage(7, 22, 3, before, 500, 50)).thenReturn(expected);
 
         SupplierReceiptsPageResponse actual = controller.supplierReceiptsPage(
-                7, 22, before, 500, 50, () -> "owner");
+                7, 22, 3, before, 500, 50, () -> "owner");
 
         assertSame(expected, actual);
         verify(authorization).assertAuthenticatedCapability(
-                "owner", 7, null, "finance.entry.read");
+                "owner", 7, 3, "finance.entry.read");
     }
 
     @Test
@@ -42,9 +42,9 @@ class SupplierReceiptControllerPagingTest {
         SupplierReceiptService service = mock(SupplierReceiptService.class);
         AuthorizationService authorization = mock(AuthorizationService.class);
         SupplierReceiptController controller = new SupplierReceiptController(service, authorization);
-        when(service.getSupplierReceipts(7, 22)).thenReturn(List.of());
+        when(service.getSupplierReceipts(7, 22, null)).thenReturn(List.of());
 
-        ResponseEntity<Object> response = controller.supplierReceipts(7, 22, () -> "owner");
+        ResponseEntity<Object> response = controller.supplierReceipts(7, 22, null, () -> "owner");
 
         assertEquals("true", response.getHeaders().getFirst("Deprecation"));
         assertEquals("</SR/v2/7/22?size=200>; rel=\"successor-version\"",

@@ -182,7 +182,7 @@ class ReportDefinitionExecutionIT {
             s.execute("""
                     INSERT INTO public.finance_fiscal_year
                         (fiscal_year_id, company_id, name, start_date, end_date, status)
-                    VALUES ('11111111-1111-1111-1111-111111111111', %d, 'FY2026',
+                    VALUES ('11111111-1111-1111-1111-111111111111', %s, 'FY2026',
                             DATE '2026-01-01', DATE '2026-12-31', 'open')
                     """.formatted(ReportingTenantFixture.COMPANY_ID));
 
@@ -191,9 +191,9 @@ class ReportDefinitionExecutionIT {
                     INSERT INTO public.finance_fiscal_period
                         (company_id, fiscal_year_id, period_number, name, start_date, end_date, status)
                     VALUES
-                        (%d, '11111111-1111-1111-1111-111111111111', 1, 'Jan',
+                        (%s, '11111111-1111-1111-1111-111111111111', 1, 'Jan',
                          DATE '2026-01-01', DATE '2026-01-31', 'hard_closed'),
-                        (%d, '11111111-1111-1111-1111-111111111111', 2, 'Feb',
+                        (%s, '11111111-1111-1111-1111-111111111111', 2, 'Feb',
                          DATE '2026-02-01', DATE '2026-02-28', 'open')
                     """.formatted(ReportingTenantFixture.COMPANY_ID, ReportingTenantFixture.COMPANY_ID));
 
@@ -213,7 +213,7 @@ class ReportDefinitionExecutionIT {
 
     private boolean isClosed(Statement s, String from, String to) throws Exception {
         try (ResultSet rs = s.executeQuery(
-                "SELECT public.rpt_period_is_closed(%d, DATE '%s', DATE '%s') AS closed"
+                "SELECT public.rpt_period_is_closed(%s, DATE '%s', DATE '%s') AS closed"
                         .formatted(ReportingTenantFixture.COMPANY_ID, from, to))) {
             assertTrue(rs.next());
             return rs.getBoolean("closed");
@@ -364,7 +364,7 @@ class ReportDefinitionExecutionIT {
             insertKpi(s, ReportingTenantFixture.BRANCH_A, target, 120);   // collapse
             insertKpi(s, ReportingTenantFixture.BRANCH_B, target, 1008);  // normal
 
-            s.execute("SELECT public.rpt_detect_anomalies(%d, DATE '%s', 12, 4, 3.0)"
+            s.execute("SELECT public.rpt_detect_anomalies(%s, DATE '%s', 12, 4, 3.0)"
                     .formatted(ReportingTenantFixture.COMPANY_ID, target));
 
             assertEquals(1, anomalyCount(s, ReportingTenantFixture.BRANCH_A, "net_sales"),
@@ -375,7 +375,7 @@ class ReportDefinitionExecutionIT {
             try (ResultSet rs = s.executeQuery("""
                     SELECT direction, severity, sample_size
                       FROM public.report_anomaly
-                     WHERE company_id = %d AND branch_id = %d AND metric_key = 'net_sales'
+                     WHERE company_id = %s AND branch_id = %s AND metric_key = 'net_sales'
                     """.formatted(ReportingTenantFixture.COMPANY_ID, ReportingTenantFixture.BRANCH_A))) {
                 assertTrue(rs.next());
                 assertEquals("below", rs.getString("direction"));
@@ -385,7 +385,7 @@ class ReportDefinitionExecutionIT {
             }
 
             // Idempotent: re-running the same day updates rather than duplicates.
-            s.execute("SELECT public.rpt_detect_anomalies(%d, DATE '%s', 12, 4, 3.0)"
+            s.execute("SELECT public.rpt_detect_anomalies(%s, DATE '%s', 12, 4, 3.0)"
                     .formatted(ReportingTenantFixture.COMPANY_ID, target));
             assertEquals(1, anomalyCount(s, ReportingTenantFixture.BRANCH_A, "net_sales"),
                     "Re-detection must update the existing flag, not add a second one");
@@ -411,11 +411,11 @@ class ReportDefinitionExecutionIT {
                     INSERT INTO public.branch_daily_kpi
                         (company_id, branch_id, business_date, sales_amount, orders_count,
                          gross_profit_amount, data_quality_status)
-                    VALUES (%d, %d, DATE '%s', 50, 1, 10, 'PARTIAL')
+                    VALUES (%s, %s, DATE '%s', 50, 1, 10, 'PARTIAL')
                     """.formatted(ReportingTenantFixture.COMPANY_ID,
                                   ReportingTenantFixture.BRANCH_A, target));
 
-            s.execute("SELECT public.rpt_detect_anomalies(%d, DATE '%s', 12, 4, 3.0)"
+            s.execute("SELECT public.rpt_detect_anomalies(%s, DATE '%s', 12, 4, 3.0)"
                     .formatted(ReportingTenantFixture.COMPANY_ID, target));
 
             assertEquals(0, anomalyCount(s, ReportingTenantFixture.BRANCH_A, "net_sales"),
@@ -428,7 +428,7 @@ class ReportDefinitionExecutionIT {
                 INSERT INTO public.branch_daily_kpi
                     (company_id, branch_id, business_date, sales_amount, orders_count,
                      gross_profit_amount, data_quality_status)
-                VALUES (%d, %d, DATE '%s', %d, %d, %d, 'COMPLETE')
+                VALUES (%s, %s, DATE '%s', %s, %s, %s, 'COMPLETE')
                 ON CONFLICT (company_id, branch_id, business_date) DO UPDATE
                 SET sales_amount = EXCLUDED.sales_amount
                 """.formatted(ReportingTenantFixture.COMPANY_ID, branchId, day,
@@ -438,7 +438,7 @@ class ReportDefinitionExecutionIT {
     private int anomalyCount(Statement s, int branchId, String metric) throws Exception {
         try (ResultSet rs = s.executeQuery("""
                 SELECT COUNT(*) AS n FROM public.report_anomaly
-                 WHERE company_id = %d AND branch_id = %d AND metric_key = '%s'
+                 WHERE company_id = %s AND branch_id = %s AND metric_key = '%s'
                 """.formatted(ReportingTenantFixture.COMPANY_ID, branchId, metric))) {
             assertTrue(rs.next());
             return rs.getInt("n");
@@ -502,7 +502,13 @@ class ReportDefinitionExecutionIT {
     // -----------------------------------------------------------------
 
     private void execute(ReportDefinition definition, SourceMode mode, ReportScope scope) {
-        execute(definition, mode, scope, Map.of());
+        Map<String, Object> required = new LinkedHashMap<>();
+        for (var filter : definition.filters()) {
+            if (filter.required()) {
+                required.put(filter.filterKey(), probeValue(filter.dataType()));
+            }
+        }
+        execute(definition, mode, scope, required);
     }
 
     private void execute(ReportDefinition definition,

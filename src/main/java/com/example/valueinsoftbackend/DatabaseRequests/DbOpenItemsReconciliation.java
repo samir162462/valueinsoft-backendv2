@@ -236,7 +236,7 @@ public class DbOpenItemsReconciliation {
                         + " parties_skipped, imported_total, subledger_total, control_attributable, variance,"
                         + " approved_variance, approver, notes, created_by, created_at FROM "
                         + TenantSqlIdentifiers.openItemsOpeningImportRunTable(companyId)
-                        + " WHERE company_id=:companyId AND (:side IS NULL OR side=:side)"
+                        + " WHERE company_id=:companyId AND (CAST(:side AS text) IS NULL OR side=:side)"
                         + " ORDER BY run_id DESC LIMIT :limit",
                 new MapSqlParameterSource("companyId", companyId)
                         .addValue("side", side)
