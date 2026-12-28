@@ -81,10 +81,12 @@ public class PlatformAdminCompanyService {
                                                                           String status,
                                                                           String packageId,
                                                                           String templateId,
+                                                                          String scope,
+                                                                          String sort,
                                                                           int page,
                                                                           int size) {
         platformAuthorizationService.requirePlatformCapability(authenticatedName, "platform.company.read");
-        return dbPlatformAdminReadModels.getCompanies(search, status, packageId, templateId, page, size);
+        return dbPlatformAdminReadModels.getCompanies(search, status, packageId, templateId, scope, sort, page, size);
     }
 
     public PlatformCompany360Response getCompany360ForAuthenticatedUser(String authenticatedName, int tenantId) {
