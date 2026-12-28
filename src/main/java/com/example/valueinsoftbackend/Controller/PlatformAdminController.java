@@ -218,6 +218,8 @@ public class PlatformAdminController {
                                                       @RequestParam(required = false) String status,
                                                       @RequestParam(required = false) String packageId,
                                                       @RequestParam(required = false) String templateId,
+                                                      @RequestParam(required = false) String scope,
+                                                      @RequestParam(required = false) String sort,
                                                       @RequestParam(defaultValue = "1") int page,
                                                       @RequestParam(defaultValue = "20") int size) {
         return platformAdminCompanyService.getCompaniesForAuthenticatedUser(
@@ -226,6 +228,8 @@ public class PlatformAdminController {
                 status,
                 packageId,
                 templateId,
+                scope,
+                sort,
                 page,
                 size
         );

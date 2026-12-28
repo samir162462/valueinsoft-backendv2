@@ -658,8 +658,12 @@ public class DbSupplier {
                       ON fp.company_id = ?
                      AND fp.branch_id = ?
                      AND fp.source_module = 'purchase'
-                     AND fp.source_id = 'inventory-transaction-' || ledger.stock_ledger_id::text
+                     AND (fp.request_payload->>'inventoryMovementId' = ledger.stock_ledger_id::text
+                          OR (fp.request_payload->>'inventoryMovementId' IS NULL
+                              AND fp.source_id IN ('inventory-transaction-' || ledger.stock_ledger_id::text,
+                         'branch-' || ledger.branch_id::text || '-inventory-transaction-' || ledger.stock_ledger_id::text)))
                     WHERE ledger.branch_id = ? AND COALESCE(ledger.supplier_id, 0) = ?
+                      AND ledger.reference_type IS DISTINCT FROM 'SUPPLIER_RETURN'
                     UNION ALL
                     SELECT receipt."receiptTime" AS activity_date,
                            'supplier_payment' AS source_type,
@@ -680,13 +684,14 @@ public class DbSupplier {
                      AND fp.source_type = 'supplier_payment'
                      AND fp.source_id = 'supplier-receipt-' || receipt."srId"::text
                     WHERE receipt."branchId" = ? AND receipt."supplierId" = ?
+                      AND receipt.status IS DISTINCT FROM 'REVERSED'
                     UNION ALL
                     SELECT returned."time" AS activity_date,
                            'supplier_return' AS source_type,
                            returned."sBPId"::text AS source_id,
                            'SRT-' || returned."sBPId"::text AS source_number,
                            COALESCE(returned."desc", 'Return to supplier') AS description,
-                           (COALESCE(returned.quantity, 0) * COALESCE(returned.cost, 0))::numeric AS debit,
+                           (COALESCE(returned.quantity, 0) * COALESCE(returned.cost, 0) - COALESCE(returned."sPaid", 0))::numeric AS debit,
                            0::numeric AS credit,
                            fp.status AS posting_status,
                            fp.posting_request_id,

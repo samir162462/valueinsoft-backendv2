@@ -54,6 +54,31 @@ class FinanceReconciliationServiceTest {
     private StorageService storageService;
     private FinanceReconciliationService service;
 
+    @Test
+    void runHeaderChecksStoredBranch() {
+        FinanceReconciliationRunItem run = Mockito.mock(FinanceReconciliationRunItem.class);
+        when(run.getBranchId()).thenReturn(BRANCH_ID);
+        when(dbFinanceReconciliation.getRunById(COMPANY_ID, RUN_ID)).thenReturn(run);
+
+        service.getRunForAuthenticatedUser("sam", COMPANY_ID, RUN_ID);
+
+        verify(authorizationService).assertAuthenticatedCapability("sam", COMPANY_ID, BRANCH_ID, "finance.entry.read");
+    }
+
+    @Test
+    void companyRunChecksEveryBranch() {
+        FinanceReconciliationRunItem run = Mockito.mock(FinanceReconciliationRunItem.class);
+        when(run.getBranchId()).thenReturn(null);
+        when(dbFinanceReconciliation.getRunById(COMPANY_ID, RUN_ID)).thenReturn(run);
+        when(dbFinanceReconciliation.companyBranchIds(COMPANY_ID)).thenReturn(List.of(1, 2));
+
+        service.getRunForAuthenticatedUser("sam", COMPANY_ID, RUN_ID);
+
+        for (int branch : List.of(1, 2)) {
+            verify(authorizationService).assertAuthenticatedCapability("sam", COMPANY_ID, branch, "finance.entry.read");
+        }
+    }
+
     @BeforeEach
     void setUp() {
         dbFinanceReconciliation = Mockito.mock(DbFinanceReconciliation.class);

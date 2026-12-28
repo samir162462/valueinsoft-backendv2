@@ -143,7 +143,7 @@ public class OfflineOrderPostingProcessor {
         } catch (Exception ex) {
             log.error("Unexpected offline posting failure: importId={}", importRecord.id(), ex);
             markPostingFailed(importRecord, "OFFLINE_POSTING_FAILED",
-                    "Offline posting failed: " + ex.getMessage(), OfflineErrorSeverity.SYSTEM_ERROR);
+                    "Offline posting failed. Check the server log using the import ID.", OfflineErrorSeverity.SYSTEM_ERROR);
         }
     }
 
@@ -362,7 +362,8 @@ public class OfflineOrderPostingProcessor {
         int clientId = optionalPositiveInt(payload, "customerId");
         String clientName = localCustomerName(payload);
         String orderType = paymentMethod(payload, payments);
-        String salesUser = "offline-cashier-" + importRecord.cashierId();
+        // Legacy inventory transactions allow 15 characters. Cashier IDs are positive SQL integers.
+        String salesUser = "off-" + importRecord.cashierId();
 
         Integer requestedShiftId = resolvePostingShiftId(importRecord, payload);
 

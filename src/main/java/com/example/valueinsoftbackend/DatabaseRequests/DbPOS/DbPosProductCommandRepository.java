@@ -144,6 +144,8 @@ public class DbPosProductCommandRepository {
     public long addProduct(Product product, String branchId, int companyId) {
         int numericBranchId = Integer.parseInt(branchId);
         ProductMetadata metadata = resolveMetadata(product);
+        com.example.valueinsoftbackend.Service.inventory.CatalogActivityRules.requireNewProductAllowed(
+                jdbcTemplate, companyId, numericBranchId, metadata.businessLineKey());
         String sql = """
                 INSERT INTO %s (
                     company_id, product_name, name_ar, name_en, buying_day, activation_period, retail_price, lowest_price, buying_price,
@@ -527,7 +529,7 @@ public class DbPosProductCommandRepository {
                 WHERE template.template_key = :templateKey
                 """.formatted(
                         TenantSqlIdentifiers.inventoryAttributeDefinitionTable(companyId),
-                        TenantSqlIdentifiers.inventoryTemplateAttributeTable(companyId),
+                        TenantSqlIdentifiers.inventoryTemplateAttributeReadSource(companyId),
                         TenantSqlIdentifiers.inventoryProductTemplateTable(companyId)
                 ),
                 new MapSqlParameterSource().addValue("templateKey", templateKey)

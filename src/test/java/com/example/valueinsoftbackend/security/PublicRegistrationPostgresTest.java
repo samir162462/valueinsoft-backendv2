@@ -67,6 +67,13 @@ class PublicRegistrationPostgresTest extends AbstractPostgresIntegrationTest {
         mockMvc.perform(get("/users/910001/910021/getAllUsers").header("Authorization", token("p1forged")))
                 .andExpect(status().isForbidden()).andExpect(jsonPath("code").value("CAPABILITY_DENIED"));
     }
+    @Test void registrationAvailabilityIgnoresCaseAndSurroundingSpaces() {
+        users.addUser("MixedScopeQA", "test-password", "ScopeQa@example.test", "Client",
+                "First", "Last", 0, "123", 0, null);
+        assertTrue(users.checkExistUsername(" mixedSCOPEqa "));
+        assertTrue(users.checkExistingEmail(" scopeqa@EXAMPLE.TEST "));
+    }
+
     @Test void concurrentSignupCannotCreateDuplicateIdentities() throws Exception {
         try (var executor = java.util.concurrent.Executors.newFixedThreadPool(2)) {
             var ready = new java.util.concurrent.CountDownLatch(2);

@@ -134,7 +134,7 @@ public class DbInventoryProductReceiptRepository {
                 JOIN %s attr ON attr.attribute_id = template_attr.attribute_id
                 WHERE template_attr.template_id = :templateId
                 """.formatted(
-                TenantSqlIdentifiers.inventoryTemplateAttributeTable(companyId),
+                TenantSqlIdentifiers.inventoryTemplateAttributeReadSource(companyId),
                 TenantSqlIdentifiers.inventoryAttributeDefinitionTable(companyId));
         return jdbcTemplate.query(sql, new MapSqlParameterSource().addValue("templateId", templateId), attributeMapper());
     }

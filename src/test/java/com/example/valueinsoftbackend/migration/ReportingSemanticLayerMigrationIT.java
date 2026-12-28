@@ -68,7 +68,7 @@ class ReportingSemanticLayerMigrationIT {
 
         for (int branchId : new int[]{11, 22}) {
             s.execute("""
-                    CREATE TABLE %s."PosOrder_%d" (
+                    CREATE TABLE %s."PosOrder_%s" (
                         "orderId" SERIAL PRIMARY KEY,
                         "orderTime" TIMESTAMP NOT NULL,
                         "clientName" VARCHAR,
@@ -81,7 +81,7 @@ class ReportingSemanticLayerMigrationIT {
                     )
                     """.formatted(SCHEMA, branchId));
             s.execute("""
-                    CREATE TABLE %s."PosOrderDetail_%d" (
+                    CREATE TABLE %s."PosOrderDetail_%s" (
                         "orderDetailsId" SERIAL PRIMARY KEY,
                         "itemId" INTEGER,
                         "itemName" VARCHAR,
@@ -98,7 +98,7 @@ class ReportingSemanticLayerMigrationIT {
         // Legacy per-branch catalog, so the fact refresh can resolve a cost basis.
         for (int branchId : new int[]{11, 22}) {
             s.execute("""
-                    CREATE TABLE %s."PosProduct_%d" (
+                    CREATE TABLE %s."PosProduct_%s" (
                         "productId" SERIAL PRIMARY KEY,
                         "productName" VARCHAR(30),
                         "rPrice" INTEGER,
@@ -108,8 +108,8 @@ class ReportingSemanticLayerMigrationIT {
                     )
                     """.formatted(SCHEMA, branchId));
             s.execute("""
-                    INSERT INTO %s."PosProduct_%d" ("productName","rPrice","bPrice",quantity,"branchId")
-                    VALUES ('Widget', 100, 60, 10, %d)
+                    INSERT INTO %s."PosProduct_%s" ("productName","rPrice","bPrice",quantity,"branchId")
+                    VALUES ('Widget', 100, 60, 10, %s)
                     """.formatted(SCHEMA, branchId, branchId));
         }
 

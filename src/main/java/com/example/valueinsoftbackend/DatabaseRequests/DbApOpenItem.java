@@ -155,6 +155,40 @@ public class DbApOpenItem {
                         .addValue("key", idempotencyKey).addValue("actor", actor), Long.class);
     }
 
+    @org.springframework.beans.factory.annotation.Value("${finance.openitems.legacy-writes.enabled:true}")
+    private boolean legacyWritesEnabled = true;
+
+    // Mirror the locked purchase, including standalone allocations and their reversals.
+    public void syncPurchaseBalance(OpenItemsReadModels.OpenItem item, BigDecimal remaining) {
+        syncPurchaseBalance(item, remaining, true);
+    }
+
+    public void syncPurchaseBalance(OpenItemsReadModels.OpenItem item, BigDecimal remaining, boolean updateSupplier) {
+        if (!legacyWritesEnabled || !"PURCHASE".equals(item.sourceType()) || item.sourceId() == null) return;
+        int companyId = item.companyId();
+        String ledger = TenantSqlIdentifiers.inventoryStockLedgerTable(companyId);
+        String supplier = TenantSqlIdentifiers.supplierTable(companyId, item.branchId());
+        String sql = """
+                WITH previous AS (
+                    SELECT stock_ledger_id, remaining_amount FROM %s
+                    WHERE branch_id = :branch AND supplier_id = :supplier AND stock_ledger_id = :source
+                    FOR UPDATE
+                ), changed AS (
+                    UPDATE %s l SET remaining_amount = :remaining FROM previous p
+                    WHERE l.stock_ledger_id = p.stock_ledger_id AND l.branch_id = :branch
+                    RETURNING CASE WHEN :updateSupplier THEN :remaining - COALESCE(p.remaining_amount, 0) ELSE 0 END AS delta
+                )
+                UPDATE %s SET "supplierRemainig" = COALESCE("supplierRemainig", 0) + changed.delta
+                FROM changed WHERE "supplierId" = :supplier
+                """.formatted(ledger, ledger, supplier);
+        int updated = jdbc.update(sql, new MapSqlParameterSource("branch", item.branchId())
+                .addValue("supplier", item.partyId()).addValue("source", item.sourceId())
+                .addValue("remaining", remaining).addValue("updateSupplier", updateSupplier));
+        if (updated != 1) {
+            throw new IllegalStateException("Missing supplier or purchase for open item " + item.openItemId());
+        }
+    }
+
     public void updateSettlement(int companyId, long openItemId, BigDecimal settled, BigDecimal remaining,
                                  String status, String actor) {
         jdbc.update("UPDATE " + TenantSqlIdentifiers.apOpenItemTable(companyId)
@@ -250,6 +284,50 @@ public class DbApOpenItem {
                         + " WHERE company_id=:companyId AND idempotency_key=:key",
                 new MapSqlParameterSource("companyId", companyId).addValue("key", idempotencyKey), noteResultMapper(true));
         return rows.isEmpty() ? null : rows.get(0);
+    }
+
+    public record ReturnPosting(java.util.UUID requestId, java.util.UUID journalId) {}
+
+    public ReturnPosting lockSupplierReturn(int companyId, OpenItemsWriteModels.NoteCreateCommand command) {
+        String sql = """
+                SELECT fp.posting_request_id, fp.journal_entry_id
+                FROM %s r JOIN public.finance_posting_request fp
+                  ON fp.company_id = :companyId AND fp.branch_id = r."branchId"
+                 AND fp.source_module = 'purchase' AND fp.source_type = 'supplier_return'
+                 AND fp.source_id = 'supplier-return-' || r."sBPId"::text AND fp.status = 'posted'
+                WHERE r."branchId" = :branchId AND r."supplierId" = :partyId AND r."sBPId" = :id
+                  AND r.quantity * r.cost - COALESCE(r."sPaid", 0) = :amount
+                FOR UPDATE OF r
+                """.formatted(TenantSqlIdentifiers.supplierBoughtProductTable(companyId));
+        var params = scope(companyId, command.branchId(), command.partyId())
+                .addValue("id", command.referenceId()).addValue("amount", command.totalAmount());
+        var rows = jdbc.query(sql, params, (rs, row) -> new ReturnPosting(
+                rs.getObject(1, java.util.UUID.class), rs.getObject(2, java.util.UUID.class)));
+        return rows.isEmpty() ? null : rows.get(0);
+    }
+
+    public boolean matchesNoteReference(int companyId, long noteId, String type, Long referenceId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM "
+                + TenantSqlIdentifiers.apDebitNoteTable(companyId)
+                + " WHERE debit_note_id=:id AND upper(trim(reference_type)) IS NOT DISTINCT FROM upper(trim(CAST(:type AS text)))"
+                + " AND reference_id IS NOT DISTINCT FROM CAST(:reference AS bigint))",
+                new MapSqlParameterSource("id", noteId).addValue("type", type).addValue("reference", referenceId),
+                Boolean.class));
+    }
+
+    public boolean hasReturnNote(int companyId, long returnId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM "
+                + TenantSqlIdentifiers.apDebitNoteTable(companyId)
+                + " WHERE upper(reference_type)='SUPPLIER_RETURN' AND reference_id=:id AND status <> 'REVERSED')",
+                new MapSqlParameterSource("id", returnId), Boolean.class));
+    }
+
+    public boolean isReturnNote(int companyId, long noteId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM "
+                + TenantSqlIdentifiers.apDebitNoteTable(companyId)
+                + " n JOIN public.finance_posting_request fp ON fp.posting_request_id=n.posting_request_id"
+                + " WHERE n.debit_note_id=:id AND fp.source_type='supplier_return')",
+                new MapSqlParameterSource("id", noteId), Boolean.class));
     }
 
     public long createDebitNote(int companyId, OpenItemsWriteModels.NoteCreateCommand command, String actor) {

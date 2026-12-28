@@ -49,7 +49,7 @@ class SupplierReceiptServiceTest {
                 .thenReturn(new OpenItemsWriteModels.AllocationResult(
                         91, BigDecimal.valueOf(500), BigDecimal.ZERO, java.util.List.of(), false));
         supplierReceiptService = new SupplierReceiptService(
-                supplierReceiptRepository, financeOperationalPostingService, apOpenItemService, true);
+                supplierReceiptRepository, financeOperationalPostingService, apOpenItemService);
     }
 
     @Test
@@ -57,8 +57,6 @@ class SupplierReceiptServiceTest {
         SupplierReceiptCreateRequest request = buildRequest();
         SupplierReceipt created = createdReceipt();
         when(supplierReceiptRepository.createSupplierReceipt(eq(COMPANY_ID), any(SupplierReceipt.class))).thenReturn(created);
-        when(supplierReceiptRepository.updateInventoryRemainingAmount(eq(COMPANY_ID), eq(BRANCH_ID), eq(7001), eq(BigDecimal.ZERO))).thenReturn(1);
-        when(supplierReceiptRepository.decrementSupplierRemaining(eq(COMPANY_ID), eq(BRANCH_ID), eq(88), eq(BigDecimal.valueOf(500)))).thenReturn(1);
         when(financeOperationalPostingService.enqueueSupplierPayment(eq(COMPANY_ID), eq(created)))
                 .thenReturn(postingRequest("pending", null));
 
@@ -75,8 +73,6 @@ class SupplierReceiptServiceTest {
         SupplierReceiptCreateRequest request = buildRequest();
         SupplierReceipt created = createdReceipt();
         when(supplierReceiptRepository.createSupplierReceipt(eq(COMPANY_ID), any(SupplierReceipt.class))).thenReturn(created);
-        when(supplierReceiptRepository.updateInventoryRemainingAmount(eq(COMPANY_ID), eq(BRANCH_ID), eq(7001), eq(BigDecimal.ZERO))).thenReturn(1);
-        when(supplierReceiptRepository.decrementSupplierRemaining(eq(COMPANY_ID), eq(BRANCH_ID), eq(88), eq(BigDecimal.valueOf(500)))).thenReturn(1);
         when(financeOperationalPostingService.enqueueSupplierPayment(eq(COMPANY_ID), eq(created)))
                 .thenThrow(new RuntimeException("No open fiscal period"));
 
@@ -91,31 +87,42 @@ class SupplierReceiptServiceTest {
     void receiptPageClampsToTwoHundredAndPreservesExactTotals() {
         SupplierReceipt row = createdReceipt();
         when(supplierReceiptRepository.findSupplierReceiptsPage(
-                COMPANY_ID, 88, null, null, 201)).thenReturn(List.of(row));
-        when(supplierReceiptRepository.getSupplierReceiptTotals(COMPANY_ID, 88))
+                COMPANY_ID, 88, null, null, null, 201)).thenReturn(List.of(row));
+        when(supplierReceiptRepository.getSupplierReceiptTotals(COMPANY_ID, 88, null))
                 .thenReturn(new DBMSupplierReceipt.SupplierReceiptTotals(321, BigDecimal.valueOf(9000)));
 
         SupplierReceiptsPageResponse page = supplierReceiptService.getSupplierReceiptsPage(
-                COMPANY_ID, 88, null, null, 9_999);
+                COMPANY_ID, 88, null, null, null, 9_999);
 
         assertEquals(200, page.pageSize());
         assertEquals(321, page.totalCount());
         assertEquals(BigDecimal.valueOf(9000), page.totalAmount());
         assertEquals(List.of(row), page.items());
         verify(supplierReceiptRepository).findSupplierReceiptsPage(
-                COMPANY_ID, 88, null, null, 201);
+                COMPANY_ID, 88, null, null, null, 201);
     }
 
     @Test
     void legacyReceiptListUsesTheBoundedPage() {
         when(supplierReceiptRepository.findSupplierReceiptsPage(
-                COMPANY_ID, 88, null, null, 201)).thenReturn(List.of());
-        when(supplierReceiptRepository.getSupplierReceiptTotals(COMPANY_ID, 88))
+                COMPANY_ID, 88, null, null, null, 201)).thenReturn(List.of());
+        when(supplierReceiptRepository.getSupplierReceiptTotals(COMPANY_ID, 88, null))
                 .thenReturn(new DBMSupplierReceipt.SupplierReceiptTotals(0, BigDecimal.ZERO));
 
-        assertEquals(List.of(), supplierReceiptService.getSupplierReceipts(COMPANY_ID, 88));
+        assertEquals(List.of(), supplierReceiptService.getSupplierReceipts(COMPANY_ID, 88, null));
         verify(supplierReceiptRepository).findSupplierReceiptsPage(
-                COMPANY_ID, 88, null, null, 201);
+                COMPANY_ID, 88, null, null, null, 201);
+    }
+
+    @Test
+    void duplicateKeyStopsBeforeCreatingAnotherReceipt() {
+        SupplierReceiptCreateRequest request = buildRequest();
+        request.setIdempotencyKey(" retry ");
+        when(supplierReceiptRepository.claimPayment(COMPANY_ID, BRANCH_ID, 88, "retry")).thenReturn(false);
+        org.junit.jupiter.api.Assertions.assertThrows(com.example.valueinsoftbackend.ExceptionPack.ApiException.class,
+                () -> supplierReceiptService.addSupplierReceipt(COMPANY_ID, request));
+        verify(supplierReceiptRepository).claimPayment(COMPANY_ID, BRANCH_ID, 88, "retry");
+        verify(supplierReceiptRepository, Mockito.never()).createSupplierReceipt(eq(COMPANY_ID), any());
     }
 
     private SupplierReceiptCreateRequest buildRequest() {

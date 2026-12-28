@@ -300,7 +300,13 @@ class SerializedInventoryServiceTest {
                 "transfer-1"
         );
 
+        when(stockMovementRepository.insertHistoryLedgerMovement(any(), Mockito.eq(0), Mockito.isNull(), Mockito.eq(0)))
+                .thenReturn(10002L, 10003L);
+
         service.transferSerializedUnits(request);
+
+        verify(stockMovementRepository, times(2)).insertHistoryLedgerMovement(any(), Mockito.eq(0), Mockito.isNull(), Mockito.eq(0));
+        verify(workspaceCommandGateway).transferBalance(7, 3, 4, 41L, 1);
 
         verify(productUnitRepository).updateStatus(
                 7,

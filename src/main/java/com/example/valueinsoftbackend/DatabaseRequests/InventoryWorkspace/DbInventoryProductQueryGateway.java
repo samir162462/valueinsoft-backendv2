@@ -34,6 +34,7 @@ public class DbInventoryProductQueryGateway implements InventoryProductQueryGate
         item.setNameAr(rs.getString("nameAr"));
         item.setNameEn(rs.getString("nameEn"));
         item.setItemType(rs.getString("itemType"));
+        item.setBaseUomCode(rs.getString("baseUomCode"));
         item.setLifecycleStatus(rs.getString("lifecycleStatus"));
         item.setSku(rs.getString("sku"));
         item.setBarcode(rs.getString("barcode"));
@@ -225,7 +226,7 @@ public class DbInventoryProductQueryGateway implements InventoryProductQueryGate
            .append("p.product_name AS \"productName\", ")
            .append("p.name_ar AS \"nameAr\", ")
            .append("p.name_en AS \"nameEn\", ")
-           .append("COALESCE(p.item_type, 'PRODUCT') AS \"itemType\", ")
+           .append("COALESCE(p.item_type, 'PRODUCT') AS \"itemType\", p.base_uom_code AS \"baseUomCode\", ")
            .append("COALESCE(p.lifecycle_status, 'ACTIVE') AS \"lifecycleStatus\", ")
            .append("p.sku AS sku, ")
            .append("p.serial AS serial, ")
@@ -547,7 +548,7 @@ public class DbInventoryProductQueryGateway implements InventoryProductQueryGate
         
         return "SELECT p.product_id AS \"productId\", p.product_name AS \"productName\", " +
                "p.name_ar AS \"nameAr\", p.name_en AS \"nameEn\", " +
-               "COALESCE(p.item_type, 'PRODUCT') AS \"itemType\", COALESCE(p.lifecycle_status, 'ACTIVE') AS \"lifecycleStatus\", " +
+               "COALESCE(p.item_type, 'PRODUCT') AS \"itemType\", p.base_uom_code AS \"baseUomCode\", COALESCE(p.lifecycle_status, 'ACTIVE') AS \"lifecycleStatus\", " +
                "p.sku AS sku, p.serial AS serial, " +
                "p.barcode AS barcode, p.img_file AS \"imgFile\", COALESCE(p.tracking_type, 'QUANTITY') AS \"trackingType\", " +
                "COALESCE(serialized_stock.product_unit_ids, ARRAY[]::bigint[]) AS \"productUnitIds\", " +

@@ -859,14 +859,14 @@ public class InventoryDraftService {
     private String productName(JsonNode payload) {
         JsonNode frozenProduct = payload.path("productDraftSnapshot");
         if (frozenProduct.hasNonNull("productName")) return frozenProduct.path("productName").asText();
-        if (frozenProduct.hasNonNull("nameEn")) return frozenProduct.path("nameEn").asText();
+        if (frozenProduct.hasNonNull("nameEn") && !frozenProduct.path("nameEn").asText().isBlank()) return frozenProduct.path("nameEn").asText();
         if (frozenProduct.hasNonNull("nameAr")) return frozenProduct.path("nameAr").asText();
         JsonNode receiptProduct = payload.path("receiptRequest").path("product");
         if (receiptProduct.hasNonNull("productName")) return receiptProduct.path("productName").asText();
         JsonNode existingProduct = payload.path("existingProductSnapshot");
         if (existingProduct.hasNonNull("productName")) return existingProduct.path("productName").asText();
         JsonNode catalog = payload.path("catalogRequest");
-        if (catalog.hasNonNull("nameEn")) return catalog.path("nameEn").asText();
+        if (catalog.hasNonNull("nameEn") && !catalog.path("nameEn").asText().isBlank()) return catalog.path("nameEn").asText();
         if (catalog.hasNonNull("nameAr")) return catalog.path("nameAr").asText();
         if (payload.hasNonNull("importBatchId")) return "Import batch #" + payload.path("importBatchId").asLong();
         if (payload.path("receiptRequest").hasNonNull("existingProductId")) {

@@ -53,7 +53,10 @@ public class PayrollAdjustmentService {
         adjustment.setEmployeeId(employee.getId());
         adjustment.setUserId(employee.getUserId());
         adjustment.setBranchId(employee.getBranchId());
-        adjustment.setStatus(adjustment.getStatus() == null ? "PENDING" : adjustment.getStatus());
+        adjustment.setStatus("PENDING");
+        adjustment.setApprovedAt(null);
+        adjustment.setApprovedBy(null);
+        adjustment.setPayrollRunId(null);
         adjustment.setCreatedBy(actor);
         adjustment.setUpdatedBy(actor);
         long id = dbPayroll.createAdjustment(adjustment);
@@ -69,7 +72,7 @@ public class PayrollAdjustmentService {
         adjustment.setApprovedBy(actor);
         adjustment.setApprovedAt(Timestamp.from(Instant.now()));
         adjustment.setUpdatedBy(actor);
-        dbPayroll.updateAdjustment(adjustment);
+        saveTransition(adjustment);
         auditService.record(companyId, adjustment.getBranchId(), "adjustment", String.valueOf(id),
                 "ADJUSTMENT_APPROVED", null, null, actor, "Payroll adjustment approved");
         return get(companyId, id);
@@ -80,7 +83,7 @@ public class PayrollAdjustmentService {
         PayrollAdjustment adjustment = requirePending(companyId, id);
         adjustment.setStatus("REJECTED");
         adjustment.setUpdatedBy(actor);
-        dbPayroll.updateAdjustment(adjustment);
+        saveTransition(adjustment);
         auditService.record(companyId, adjustment.getBranchId(), "adjustment", String.valueOf(id),
                 "ADJUSTMENT_REJECTED", null, null, actor, "Payroll adjustment rejected");
         return get(companyId, id);
@@ -95,10 +98,17 @@ public class PayrollAdjustmentService {
         }
         adjustment.setStatus("CANCELLED");
         adjustment.setUpdatedBy(actor);
-        dbPayroll.updateAdjustment(adjustment);
+        saveTransition(adjustment);
         auditService.record(companyId, adjustment.getBranchId(), "adjustment", String.valueOf(id),
                 "ADJUSTMENT_CANCELLED", null, null, actor, "Payroll adjustment cancelled");
         return get(companyId, id);
+    }
+
+    private void saveTransition(PayrollAdjustment adjustment) {
+        if (dbPayroll.updateAdjustment(adjustment) != 1) {
+            throw new ApiException(HttpStatus.CONFLICT, "PAYROLL_ADJUSTMENT_CHANGED",
+                    "Adjustment changed while processing. Refresh and retry.");
+        }
     }
 
     private PayrollAdjustment requirePending(int companyId, long id) {

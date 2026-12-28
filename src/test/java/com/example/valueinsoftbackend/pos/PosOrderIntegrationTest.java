@@ -220,6 +220,7 @@ public class PosOrderIntegrationTest extends AbstractIntegrationTest {
                     product_id BIGINT NOT NULL,
                     quantity INTEGER NOT NULL DEFAULT 0,
                     reserved_qty INTEGER NOT NULL DEFAULT 0,
+                    version BIGINT NOT NULL DEFAULT 0,
                     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
                     PRIMARY KEY (branch_id, product_id)
                 )

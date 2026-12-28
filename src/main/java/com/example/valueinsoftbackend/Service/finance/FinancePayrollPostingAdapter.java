@@ -164,7 +164,7 @@ public class FinancePayrollPostingAdapter implements FinancePostingAdapter {
                 request.getPostingDate(),
                 request.getFiscalPeriodId(),
                 description,
-                currencyCode,
+                "LE".equalsIgnoreCase(currencyCode) ? "EGP" : currencyCode,
                 ONE,
                 debit,
                 credit,

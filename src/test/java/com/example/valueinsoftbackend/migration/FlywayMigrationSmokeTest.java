@@ -45,15 +45,22 @@ class FlywayMigrationSmokeTest {
             .withUsername("vls")
             .withPassword("vls");
 
-    @Test
-    void flywayBuildsCompleteSchemaFromScratch() throws Exception {
+    private static MigrateResult initialMigration;
+
+    @org.junit.jupiter.api.BeforeAll
+    static void migrateEmptyDatabase() {
         Flyway flyway = Flyway.configure()
                 .dataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword())
                 .locations("classpath:db/migration")
                 .baselineOnMigrate(true)
                 .load();
 
-        MigrateResult result = flyway.migrate();
+        initialMigration = flyway.migrate();
+    }
+
+    @Test
+    void flywayBuildsCompleteSchemaFromScratch() throws Exception {
+        MigrateResult result = initialMigration;
 
         assertTrue(result.success, "Flyway migration must succeed on a fresh PostgreSQL");
         assertTrue(result.migrationsExecuted > 0, "At least the baseline + migrations should run");

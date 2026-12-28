@@ -46,7 +46,7 @@ final class ReportingTenantFixture {
         // watermark both key off it.
         s.execute("""
                 INSERT INTO public."Company" (id, "companyName")
-                VALUES (%d, 'Reporting Fixture Co')
+                VALUES (%s, 'Reporting Fixture Co')
                 ON CONFLICT (id) DO NOTHING
                 """.formatted(COMPANY_ID));
 
@@ -80,14 +80,14 @@ final class ReportingTenantFixture {
                 """.formatted(SCHEMA));
         s.execute("""
                 INSERT INTO %s."Branch" ("branchId","branchName","companyId")
-                VALUES (%d,'A',%d), (%d,'B',%d)
+                VALUES (%s,'A',%s), (%s,'B',%s)
                 """.formatted(SCHEMA, BRANCH_A, COMPANY_ID, BRANCH_B, COMPANY_ID));
     }
 
     /** Mirrors DbBranch.createPosProductTable / createOrderTable / createOrderDetailsTable / createSupplierTable / createTransactionTable. */
     private static void createBranchShardedTables(Statement s, int branchId) throws Exception {
         s.execute("""
-                CREATE TABLE %s."PosProduct_%d" (
+                CREATE TABLE %s."PosProduct_%s" (
                     "productId" SERIAL PRIMARY KEY,
                     "productName" VARCHAR(30),
                     "buyingDay" TIMESTAMP,
@@ -112,7 +112,7 @@ final class ReportingTenantFixture {
                 """.formatted(SCHEMA, branchId));
 
         s.execute("""
-                CREATE TABLE %s."PosOrder_%d" (
+                CREATE TABLE %s."PosOrder_%s" (
                     "orderId" SERIAL PRIMARY KEY,
                     "orderTime" TIMESTAMP NOT NULL,
                     "clientName" VARCHAR,
@@ -130,7 +130,7 @@ final class ReportingTenantFixture {
                 """.formatted(SCHEMA, branchId));
 
         s.execute("""
-                CREATE TABLE %s."PosOrderDetail_%d" (
+                CREATE TABLE %s."PosOrderDetail_%s" (
                     "orderDetailsId" SERIAL PRIMARY KEY,
                     "itemId" INTEGER,
                     "itemName" VARCHAR,
@@ -144,7 +144,7 @@ final class ReportingTenantFixture {
                 """.formatted(SCHEMA, branchId));
 
         s.execute("""
-                CREATE TABLE %s.supplier_%d (
+                CREATE TABLE %s.supplier_%s (
                     "supplierId" SERIAL PRIMARY KEY,
                     "SupplierName" VARCHAR NOT NULL,
                     "supplierPhone1" VARCHAR(14),
@@ -164,7 +164,7 @@ final class ReportingTenantFixture {
                 """.formatted(SCHEMA, branchId));
 
         s.execute("""
-                CREATE TABLE %s."InventoryTransactions_%d" (
+                CREATE TABLE %s."InventoryTransactions_%s" (
                     "transId" SERIAL PRIMARY KEY,
                     "productId" INTEGER,
                     "userName" VARCHAR(15),

@@ -136,7 +136,8 @@ public class SecurityConfiguration {
                 "Origin",
                 "X-Session-Id",
                 "X-Client-Channel",
-                "Last-Event-ID"));
+                "Last-Event-ID",
+                "Idempotency-Key"));
         configuration.setExposedHeaders(List.of("Authorization"));
 
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();

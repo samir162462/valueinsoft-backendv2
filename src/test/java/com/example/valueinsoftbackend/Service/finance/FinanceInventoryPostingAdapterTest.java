@@ -60,6 +60,19 @@ class FinanceInventoryPostingAdapterTest {
     }
 
     @Test
+    void damageReversalCreditsTheOriginalExpenseInsteadOfRecordingAGain() {
+        adapter.post(request("inventory_adjustment", """
+                {"currencyCode":"EGP","direction":"increase","reasonCode":"DAMAGE_REVERSAL",
+                 "items":[{"productId":6,"totalCost":60,"inventoryMovementId":9}]}
+                """));
+
+        var command = capturedCommand();
+        assertEquals(2, command.lines().size());
+        assertLine(command.lines().get(0), INVENTORY_ACCOUNT_ID, money("60.0000"), money("0.0000"), 6L, 9L);
+        assertLine(command.lines().get(1), DAMAGE_ACCOUNT_ID, money("0.0000"), money("60.0000"), 6L, 9L);
+    }
+
+    @Test
     void postIncreaseDebitsInventoryAndCreditsAdjustmentGain() {
         UUID journalId = adapter.post(request("adjustment", """
                 {

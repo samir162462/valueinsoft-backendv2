@@ -143,6 +143,8 @@ public class DbPlatformAdminReadModels {
                                                       String status,
                                                       String packageId,
                                                       String templateId,
+                                                      String scope,
+                                                      String sort,
                                                       int page,
                                                       int size) {
         int normalizedPage = Math.max(page, 1);
@@ -154,6 +156,8 @@ public class DbPlatformAdminReadModels {
                 .addValue("offset", offset);
 
         String whereClause = buildCompanyWhereClause(search, status, packageId, templateId, params);
+
+        whereClause += directoryScope(scope);
 
         String baseSql = "FROM public.tenants t " +
                 "JOIN public.\"Company\" c ON c.id = t.tenant_id " +
@@ -170,7 +174,8 @@ public class DbPlatformAdminReadModels {
                 ") users ON users.company_id = t.tenant_id " +
                 "LEFT JOIN (" +
                 latestBranchSubscriptionContextSql() +
-                " SELECT tenant_id AS company_id, COUNT(*) FILTER (WHERE status <> 'PD') AS unpaid_branch_subscriptions " +
+                " SELECT tenant_id AS company_id, COUNT(*) FILTER (WHERE status <> 'PD') AS unpaid_branch_subscriptions, " +
+                " COUNT(*) FILTER (WHERE status = 'PD' AND end_time >= CURRENT_DATE) AS active_subscriptions " +
                 " FROM branch_billing_context " +
                 " GROUP BY tenant_id" +
                 ") subscriptions ON subscriptions.company_id = t.tenant_id " +
@@ -189,7 +194,7 @@ public class DbPlatformAdminReadModels {
                 " COALESCE(users.user_count, 0) AS user_count, " +
                 " COALESCE(subscriptions.unpaid_branch_subscriptions, 0) AS unpaid_branch_subscriptions " +
                 baseSql +
-                " ORDER BY c.\"establishedTime\" DESC, c.id DESC LIMIT :limit OFFSET :offset";
+                " ORDER BY " + directoryOrder(sort) + ", c.id DESC LIMIT :limit OFFSET :offset";
 
         ArrayList<PlatformCompanyListItem> items = new ArrayList<>(
                 namedParameterJdbcTemplate.query(listSql, params, COMPANY_LIST_ROW_MAPPER)
@@ -387,6 +392,33 @@ public class DbPlatformAdminReadModels {
                 ") ";
     }
 
+    static String directoryScope(String scope) {
+        return switch (scope == null ? "" : scope) {
+            case "unpaid" -> " AND subscriptions.unpaid_branch_subscriptions > 0 ";
+            case "subscribed" -> " AND subscriptions.active_subscriptions > 0 ";
+            case "branches" -> " AND branches.branch_count > 0 ";
+            case "locked" -> " AND EXISTS (SELECT 1 FROM public.\"Branch\" b JOIN public.branch_runtime_states brs " +
+                    "ON brs.branch_id = b.\"branchId\" WHERE b.\"companyId\" = t.tenant_id AND brs.status = 'locked') ";
+            default -> "";
+        };
+    }
+
+    static String directoryOrder(String sort) {
+        if (sort == null) return "created_at DESC";
+        String column = switch (sort.startsWith("-") ? sort.substring(1) : sort) {
+            case "name" -> "company_name";
+            case "status" -> "tenant_status";
+            case "plan" -> "package_display_name";
+            case "branches" -> "branch_count";
+            case "users" -> "user_count";
+            case "unpaid" -> "unpaid_branch_subscriptions";
+            case "created" -> "created_at";
+            default -> null;
+        };
+        if (column == null) return "created_at DESC";
+        return column + (sort.startsWith("-") ? " DESC" : " ASC");
+    }
+
     private String buildCompanyWhereClause(String search,
                                            String status,
                                            String packageId,
@@ -396,7 +428,9 @@ public class DbPlatformAdminReadModels {
 
         if (search != null && !search.trim().isEmpty()) {
             params.addValue("search", "%" + search.trim().toLowerCase() + "%");
-            where.append(" AND (LOWER(c.\"companyName\") LIKE :search OR CAST(t.tenant_id AS TEXT) LIKE :search) ");
+            where.append(" AND (LOWER(c.\"companyName\") LIKE :search OR CAST(t.tenant_id AS TEXT) LIKE :search " +
+                    "OR EXISTS (SELECT 1 FROM public.\"Branch\" b WHERE b.\"companyId\" = t.tenant_id " +
+                    "AND LOWER(b.\"branchName\") LIKE :search)) ");
         }
 
         if (status != null && !status.trim().isEmpty()) {

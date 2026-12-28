@@ -104,6 +104,7 @@ public final class ReportDefinitionModels {
                 return sqlExpression;
             }
             return switch (aggregation.toLowerCase()) {
+                case "calculated" -> sqlExpression;
                 case "count" -> "COUNT(" + sqlExpression + ")";
                 case "count_distinct" -> "COUNT(DISTINCT " + sqlExpression + ")";
                 case "sum", "avg", "min", "max" -> aggregation.toUpperCase() + "(" + sqlExpression + ")";

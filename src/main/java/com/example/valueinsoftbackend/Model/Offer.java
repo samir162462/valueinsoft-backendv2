@@ -10,7 +10,7 @@ import jakarta.validation.constraints.PositiveOrZero;
 import java.sql.Timestamp;
 
 @Data
-@AllArgsConstructor
+@AllArgsConstructor(onConstructor_ = @com.fasterxml.jackson.annotation.JsonCreator(mode = com.fasterxml.jackson.annotation.JsonCreator.Mode.DISABLED))
 @NoArgsConstructor
 public class Offer {
     @PositiveOrZero

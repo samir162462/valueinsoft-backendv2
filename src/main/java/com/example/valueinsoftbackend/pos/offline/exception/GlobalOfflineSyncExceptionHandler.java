@@ -16,6 +16,7 @@ import java.util.List;
  * Returns clean JSON error responses consistent with the platform's
  * existing ApiErrorResponse shape.
  */
+@org.springframework.core.annotation.Order(0)
 @RestControllerAdvice(basePackages = "com.example.valueinsoftbackend.pos.offline")
 @Slf4j
 public class GlobalOfflineSyncExceptionHandler {
@@ -36,13 +37,6 @@ public class GlobalOfflineSyncExceptionHandler {
 
         HttpStatus status = HttpStatus.BAD_REQUEST;
         return ResponseEntity.status(status).body(errorBody(status, "VALIDATION_FAILED", "Request validation failed", details));
-    }
-
-    @ExceptionHandler(Exception.class)
-    public ResponseEntity<ApiErrorResponse> handleGeneral(Exception ex) {
-        log.error("Unexpected error in offline sync module", ex);
-        HttpStatus status = HttpStatus.INTERNAL_SERVER_ERROR;
-        return ResponseEntity.status(status).body(errorBody(status, "INTERNAL_ERROR", "An unexpected error occurred", null));
     }
 
     private ApiErrorResponse errorBody(HttpStatus status, String errorCode, String message, List<String> details) {

@@ -1,6 +1,7 @@
 package com.example.valueinsoftbackend.Service.payroll;
 
 import com.example.valueinsoftbackend.DatabaseRequests.DbPayroll;
+import com.example.valueinsoftbackend.Model.Payroll.PayrollAdjustment;
 import com.example.valueinsoftbackend.Model.Payroll.PayrollAttendanceSnapshot;
 import com.example.valueinsoftbackend.Model.Payroll.PayrollRun;
 import com.example.valueinsoftbackend.Model.Payroll.PayrollSalaryProfile;
@@ -42,6 +43,29 @@ class PayrollCalculationServiceTest {
         assertEquals(new BigDecimal("0.0000"), result.getWithholdingTotal());
         assertEquals(new BigDecimal("1000.0000"), result.getNetSalary());
         assertEquals(1, result.getAbsentDays());
+    }
+
+    @Test
+    void calculationReturnsOnlyTheAdjustmentIdsIncludedInTheRun() {
+        DbPayroll db = Mockito.mock(DbPayroll.class);
+        var service = new PayrollCalculationService(db, Mockito.mock(PayrollAttendanceIntegrationService.class), new ObjectMapper());
+        var run = run();
+        var settings = settings();
+        settings.setAutoIncludeAttendance(false);
+        var current = new PayrollAdjustment();
+        current.setId(15L);
+        current.setUserId(42);
+        current.setEffectiveDate(run.getPeriodEnd());
+        current.setAmount(new BigDecimal("500"));
+        current.setAdjustmentType("ALLOWANCE");
+        var future = new PayrollAdjustment();
+        future.setId(16L);
+        future.setUserId(42);
+        future.setEffectiveDate(Date.valueOf(run.getPeriodEnd().toLocalDate().plusDays(1)));
+        when(db.listAdjustments(1095, 7, 11, "APPROVED")).thenReturn(List.of(current, future));
+        var result = service.calculateLine(run, settings, profile());
+        assertEquals(List.of(15L), result.adjustmentIds());
+        assertEquals(new BigDecimal("2500.0000"), result.line().getNetSalary());
     }
 
     private PayrollRun run() {

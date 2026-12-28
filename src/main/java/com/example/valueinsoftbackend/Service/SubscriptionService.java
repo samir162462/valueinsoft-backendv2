@@ -38,6 +38,7 @@ import java.util.Map;
 @Service
 @Slf4j
 public class SubscriptionService {
+    private static final BigDecimal EGP_BRANCH_FEE = BigDecimal.valueOf(500L);
 
     public record BranchBillingProvisioning(
             long branchSubscriptionId,
@@ -175,6 +176,17 @@ public class SubscriptionService {
         log.info("Marked modern branch subscription as paid for provider order {}", orderId);
     }
 
+    public static boolean isUatEnvironment(Map<String, String> env) {
+        return "4ce22a02-55c3-4485-810e-f39fc757d450".equals(env.get("RAILWAY_PROJECT_ID"))
+                && "892841a9-e92f-4d92-9650-491dce348e76".equals(env.get("RAILWAY_ENVIRONMENT_ID"));
+    }
+
+    static boolean pilotAccess(Map<String, String> env, long company, long branch, java.time.LocalDate date) {
+        return isUatEnvironment(env) && company == 1 && branch == 1
+                && !date.isBefore(java.time.LocalDate.of(2026,12,6))
+                && date.isBefore(java.time.LocalDate.of(2026,12,21));
+    }
+
     public Map<String, Object> isActive(int branchId) {
         Branch branch = dbBranch.getBranchById(branchId);
         TenantConfig tenant = dbTenants.getTenantById(branch.getBranchOfCompanyId());
@@ -193,6 +205,14 @@ public class SubscriptionService {
 
         Map<String, Object> details = dbModernSubscription.getBranchActiveState(branchId, paymentGraceDays());
         if (details != null && tenant != null) {
+            // Non-financial access for the synthetic pilot only. Suspension above always wins.
+            if (!Boolean.TRUE.equals(details.get("active"))
+                    && pilotAccess(System.getenv(), branch.getBranchOfCompanyId(), branchId,
+                            java.time.LocalDate.now(java.time.ZoneOffset.UTC))) {
+                details.put("active", true);
+                details.put("accessReason", "UAT_PILOT");
+                details.put("accessExpiresExclusive", "2026-12-21");
+            }
             details.put("tenantStatus", tenant.getStatus());
         }
         return details;
@@ -297,7 +317,11 @@ public class SubscriptionService {
         return branchSubscriptionId;
     }
 
-    private BigDecimal resolveDefaultBranchSubscriptionAmount(Company company) {
+    static BigDecimal resolveDefaultBranchSubscriptionAmount(Company company) {
+        // The EGP subscription is per branch, independent of the company plan price.
+        if ("EGP".equals(normalizeCurrency(company.getCurrency()))) {
+            return EGP_BRANCH_FEE;
+        }
         if (company.getEstablishPrice() > 0) {
             return BigDecimal.valueOf(company.getEstablishPrice());
         }
@@ -321,7 +345,7 @@ public class SubscriptionService {
         return company;
     }
 
-    private String normalizeCurrency(String currency) {
+    private static String normalizeCurrency(String currency) {
         if (currency == null || currency.isBlank()) {
             return "EGP";
         }

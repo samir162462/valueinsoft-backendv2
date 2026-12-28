@@ -66,13 +66,13 @@ public class DbUsers {
     }
 
     public boolean checkExistUsername(String userName) {
-        String sql = "SELECT COUNT(*) FROM public.users WHERE \"userName\" = ?";
+        String sql = "SELECT COUNT(*) FROM public.users WHERE lower(btrim(\"userName\")) = lower(btrim(?))";
         Integer count = jdbcTemplate.queryForObject(sql, Integer.class, userName);
         return count != null && count > 0;
     }
 
     public boolean checkExistingEmail(String email) {
-        String sql = "SELECT COUNT(*) FROM public.users WHERE \"userEmail\" = ?";
+        String sql = "SELECT COUNT(*) FROM public.users WHERE lower(btrim(\"userEmail\")) = lower(btrim(?))";
         Integer count = jdbcTemplate.queryForObject(sql, Integer.class, email);
         return count != null && count > 0;
     }
@@ -162,10 +162,10 @@ public class DbUsers {
     public String addUser(String username, String password, String email, String role, String fName, String lName,
                           int gender, String userPhone, int branchId, String imgFile) {
         if (checkExistUsername(username)) {
-            throw new ApiException(HttpStatus.CONFLICT, "USER_EXISTS", "The user exist! in the db");
+            throw new ApiException(HttpStatus.CONFLICT, "USER_EXISTS", "This username is already in use");
         }
         if (checkExistingEmail(email)) {
-            throw new ApiException(HttpStatus.CONFLICT, "EMAIL_EXISTS", "The email exist! in the db");
+            throw new ApiException(HttpStatus.CONFLICT, "EMAIL_EXISTS", "This email is already in use");
         }
 
         String sql = "INSERT INTO public.users (\"userName\", \"userPassword\", \"userEmail\", \"userRole\", " +

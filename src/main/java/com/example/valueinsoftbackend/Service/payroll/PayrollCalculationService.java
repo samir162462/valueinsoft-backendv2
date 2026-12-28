@@ -144,7 +144,8 @@ public class PayrollCalculationService {
         line.setPayrollFrequency(profile.getPayrollFrequency());
         line.setCurrencyCode(profile.getCurrencyCode());
         line.setCalculationSnapshotJson(snapshotJson(profile, componentSnapshots, attendanceTotals));
-        return new CalculatedPayrollLine(line, componentSnapshots, attendance);
+        return new CalculatedPayrollLine(line, componentSnapshots, attendance,
+                adjustments.stream().map(PayrollAdjustment::getId).toList());
     }
 
     private AttendanceTotals attendanceTotals(List<PayrollAttendanceSnapshot> days) {
@@ -277,7 +278,8 @@ public class PayrollCalculationService {
 
     public record CalculatedPayrollLine(PayrollRunLine line,
                                         List<PayrollRunLineComponent> components,
-                                        List<PayrollAttendanceSnapshot> attendanceSnapshots) {
+                                        List<PayrollAttendanceSnapshot> attendanceSnapshots,
+                                        List<Long> adjustmentIds) {
     }
 
     public record AttendanceTotals(int workingDays,

@@ -346,8 +346,9 @@ public class FinanceReconciliationService {
                                                                    int companyId,
                                                                    UUID reconciliationRunId) {
         requireCompany(companyId);
-        authorizeRead(authenticatedName, companyId, null);
-        return requireRun(companyId, reconciliationRunId);
+        FinanceReconciliationRunItem run = requireRun(companyId, reconciliationRunId);
+        authorizeRead(authenticatedName, companyId, run.getBranchId());
+        return run;
     }
 
     public ArrayList<FinanceReconciliationItemItem> getItemsForAuthenticatedUser(String authenticatedName,
@@ -794,20 +795,21 @@ public class FinanceReconciliationService {
         }
     }
 
+    private void authorizeScope(String name, int companyId, Integer branchId, String capability) {
+        authorizationService.assertAuthenticatedCapability(name, companyId, branchId, capability);
+        if (branchId == null) {
+            for (int branch : dbFinanceReconciliation.companyBranchIds(companyId)) {
+                authorizationService.assertAuthenticatedCapability(name, companyId, branch, capability);
+            }
+        }
+    }
+
     private void authorizeRead(String authenticatedName, int companyId, Integer branchId) {
-        authorizationService.assertAuthenticatedCapability(
-                authenticatedName,
-                companyId,
-                branchId,
-                "finance.entry.read");
+        authorizeScope(authenticatedName, companyId, branchId, "finance.entry.read");
     }
 
     private void authorizeEdit(String authenticatedName, int companyId, Integer branchId) {
-        authorizationService.assertAuthenticatedCapability(
-                authenticatedName,
-                companyId,
-                branchId,
-                "finance.entry.edit");
+        authorizeScope(authenticatedName, companyId, branchId, "finance.entry.edit");
     }
 
     private String normalizeOptional(String value) {

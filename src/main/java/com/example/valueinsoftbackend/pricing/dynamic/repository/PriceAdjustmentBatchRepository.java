@@ -197,13 +197,21 @@ public class PriceAdjustmentBatchRepository {
     public PriceAdjustmentBatchResponse findBatch(int companyId, long batchId) {
         String sql = "SELECT * FROM %s WHERE batch_id = :batchId"
                 .formatted(TenantSqlIdentifiers.inventoryPriceAdjustmentBatchTable(companyId));
-        return jdbcTemplate.queryForObject(sql, new MapSqlParameterSource().addValue("batchId", batchId), BATCH_MAPPER);
+        return requireBatch(sql, batchId);
     }
 
     public PriceAdjustmentBatchResponse lockBatch(int companyId, long batchId) {
         String sql = "SELECT * FROM %s WHERE batch_id = :batchId FOR UPDATE"
                 .formatted(TenantSqlIdentifiers.inventoryPriceAdjustmentBatchTable(companyId));
-        return jdbcTemplate.queryForObject(sql, new MapSqlParameterSource().addValue("batchId", batchId), BATCH_MAPPER);
+        return requireBatch(sql, batchId);
+    }
+
+    private PriceAdjustmentBatchResponse requireBatch(String sql, long batchId) {
+        return jdbcTemplate.query(sql, new MapSqlParameterSource("batchId", batchId), BATCH_MAPPER)
+                .stream().findFirst()
+                .orElseThrow(() -> new com.example.valueinsoftbackend.ExceptionPack.ApiException(
+                        org.springframework.http.HttpStatus.NOT_FOUND, "PRICING_ADJUSTMENT_BATCH_NOT_FOUND",
+                        "Adjustment batch was not found for this branch"));
     }
 
     public void markSubmitted(int companyId, long batchId, String actorName) {

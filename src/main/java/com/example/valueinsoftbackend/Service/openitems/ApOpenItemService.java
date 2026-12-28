@@ -116,6 +116,8 @@ public class ApOpenItemService {
             BigDecimal remaining = target.item.remainingAmount().subtract(target.amount);
             repository.updateSettlement(companyId, target.item.openItemId(), settled, remaining,
                     remaining.signum() == 0 ? "SETTLED" : "PARTIALLY_SETTLED", actor);
+            if (receiptId != null) repository.syncPurchaseBalance(target.item, remaining);
+            else repository.syncPurchaseBalance(target.item, remaining, false);
             inserted.add(new OpenItemsWriteModels.AllocationRow(allocationId, receiptId, noteId,
                     target.item.openItemId(), branchId, supplierId, allocationCurrency, target.amount,
                     "POSTED", null, prefix + target.item.openItemId()));
@@ -131,9 +133,10 @@ public class ApOpenItemService {
     }
 
     @Transactional
-    public OpenItemsWriteModels.AllocationLine reverseAllocation(int companyId, long allocationId,
+    public OpenItemsWriteModels.AllocationLine reverseAllocation(int companyId, int branchId, long allocationId,
                                                                   String idempotencyKey, String actor) {
         OpenItemsWriteModels.AllocationRow original = repository.findAllocationForUpdate(companyId, allocationId);
+        checkBranch(branchId, original.branchId());
         if (!"POSTED".equals(original.status()) || original.reversalOfAllocationId() != null) {
             fail("OPEN_ITEMS_ALLOCATION_NOT_REVERSIBLE", "Only an active posted allocation can be reversed");
         }
@@ -148,6 +151,8 @@ public class ApOpenItemService {
         BigDecimal remaining = item.remainingAmount().add(original.amount());
         repository.updateSettlement(companyId, item.openItemId(), settled, remaining,
                 settled.signum() == 0 ? "OPEN" : "PARTIALLY_SETTLED", actor);
+        if (original.receiptId() != null) repository.syncPurchaseBalance(item, remaining);
+        else repository.syncPurchaseBalance(item, remaining, false);
         if (note != null) {
             BigDecimal applied = note.appliedAmount().subtract(original.amount());
             BigDecimal unapplied = note.unappliedAmount().add(original.amount());
@@ -158,8 +163,9 @@ public class ApOpenItemService {
     }
 
     @Transactional
-    public void reverseReceipt(int companyId, int receiptId, String reason, String actor) {
+    public void reverseReceipt(int companyId, int branchId, int receiptId, String reason, String actor) {
         OpenItemsReadModels.ReceiptLock receipt = repository.findReceiptForUpdate(companyId, receiptId);
+        checkBranch(branchId, receipt.branchId());
         if (!"POSTED".equals(receipt.status())) fail("OPEN_ITEMS_RECEIPT_NOT_REVERSIBLE", "Receipt is not posted");
         if (repository.countActiveAllocationsForReceipt(companyId, receiptId) != 0) {
             fail("OPEN_ITEMS_REVERSE_ALLOCATIONS_FIRST", "Reverse all active allocations before reversing the receipt");
@@ -174,9 +180,10 @@ public class ApOpenItemService {
     }
 
     @Transactional
-    public void reverseOpenItem(int companyId, long openItemId, String actor) {
+    public void reverseOpenItem(int companyId, int branchId, long openItemId, String actor) {
         OpenItemsReadModels.OpenItem item = repository.findOpenItemsForUpdate(companyId, List.of(openItemId))
                 .stream().findFirst().orElseThrow();
+        checkBranch(branchId, item.branchId());
         if (item.settledAmount().signum() != 0) {
             fail("OPEN_ITEMS_REVERSE_ALLOCATIONS_FIRST", "Reverse allocations before reversing the open item");
         }
@@ -231,6 +238,10 @@ public class ApOpenItemService {
                 .map(row -> new OpenItemsWriteModels.AllocationLine(
                         row.allocationId(), row.openItemId(), row.amount(), row.status())).toList();
         return new OpenItemsWriteModels.AllocationResult(sourceId, amount, available, lines, replay);
+    }
+
+    private static void checkBranch(int expected, int actual) {
+        if (expected != actual) fail("OPEN_ITEMS_BRANCH_MISMATCH", "Record does not belong to this branch");
     }
 
     private static void requireSource(String status, int sourceBranch, int sourceParty, int branchId, int partyId) {

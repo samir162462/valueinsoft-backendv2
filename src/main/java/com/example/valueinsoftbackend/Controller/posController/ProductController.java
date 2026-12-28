@@ -21,6 +21,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
+import com.example.valueinsoftbackend.ExceptionPack.ApiException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -90,7 +91,7 @@ public class ProductController {
             case "allData":
                 throw new IllegalArgumentException("allData requires filter search endpoint");
             default:
-                throw new RuntimeException("Search Type is not Correct");
+                throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_SEARCH_TYPE", "Unsupported product search type");
         }
     }
 
@@ -123,7 +124,7 @@ public class ProductController {
             case "allData":
                 return productService.getProductsAllRange(branchId, companyId, productFilter);
             default:
-                throw new RuntimeException("Search Type is not Correct");
+                throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_SEARCH_TYPE", "Unsupported product search type");
         }
     }
 

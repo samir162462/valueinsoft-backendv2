@@ -183,8 +183,8 @@ public class DbPosShiftPeriod {
         TenantSqlIdentifiers.requirePositive(companyId, "companyId");
         TenantSqlIdentifiers.requirePositive(branchId, "branchId");
         String sql = "SELECT COUNT(*) AS total_count, "
-                + "COUNT(*) FILTER (WHERE status = ''OPEN'') AS open_count, "
-                + "COUNT(*) FILTER (WHERE status IN (''CLOSED'', ''FORCE_CLOSED'')) AS closed_count, "
+                + "COUNT(*) FILTER (WHERE status = 'OPEN') AS open_count, "
+                + "COUNT(*) FILTER (WHERE status IN ('CLOSED', 'FORCE_CLOSED')) AS closed_count, "
                 + "COALESCE(SUM(net_sales), 0) AS net_sales FROM "
                 + TenantSqlIdentifiers.shiftPeriodTable(companyId)
                 + " WHERE \"branchId\" = ?";

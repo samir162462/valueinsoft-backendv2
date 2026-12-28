@@ -16,6 +16,18 @@ import static org.mockito.Mockito.*;
 class ApOpenItemServiceTest {
 
     @Test
+    void reversalRejectsAllocationFromAnotherBranch() {
+        DbApOpenItem repository = mock(DbApOpenItem.class);
+        ApOpenItemService service = new ApOpenItemService(repository,
+                mock(com.example.valueinsoftbackend.Service.finance.FinanceOperationalPostingService.class));
+        when(repository.findAllocationForUpdate(7, 90)).thenReturn(new OpenItemsWriteModels.AllocationRow(
+                90, 81, null, 4, 3, 22, "EGP", money("30"), "POSTED", null, "key"));
+        org.junit.jupiter.api.Assertions.assertThrows(com.example.valueinsoftbackend.ExceptionPack.ApiException.class,
+                () -> service.reverseAllocation(7, 2, 90, "retry", "sam"));
+        verify(repository, never()).markAllocationReversed(anyInt(), anyLong());
+    }
+
+    @Test
     void supplierReceiptCanPartiallySettlePurchase() {
         DbApOpenItem repository = mock(DbApOpenItem.class);
         ApOpenItemService service = new ApOpenItemService(repository,
@@ -59,6 +71,7 @@ class ApOpenItemServiceTest {
                         List.of(new OpenItemsWriteModels.AllocationTarget(4, money("30")))),
                 "sam");
 
+        verify(repository).syncPurchaseBalance(any(), eq(money("70")));
         verify(repository).insertAllocation(eq(7), eq(3), eq(22), eq(81), isNull(),
                 eq(4L), eq(money("30")), eq("le"), anyString(), eq("sam"));
     }

@@ -519,6 +519,24 @@ public class InventoryProductReceiptService {
             if (!uniqueIdentifiers.add(identifier.toLowerCase(Locale.ROOT))) {
                 throw new ApiException(HttpStatus.CONFLICT, "SERIALIZED_UNIT_DUPLICATE_IN_REQUEST", "Duplicate IMEI or serial in request");
             }
+            String second = blankToNull(unit.getImei2());
+            if (second != null) {
+                if (trackingType != TrackingType.IMEI || !isValidImei(second) || blankToNull(unit.getSerialNumber()) != null) {
+                    throw new ApiException(HttpStatus.BAD_REQUEST, "IMEI2_INVALID", "Use a valid second IMEI in place of a serial number");
+                }
+                if (!uniqueIdentifiers.add(second)) {
+                    throw new ApiException(HttpStatus.CONFLICT, "SERIALIZED_UNIT_DUPLICATE_IN_REQUEST", "Duplicate IMEI in request");
+                }
+            }
+            if (unit.getBatteryHealthPercent() != null || blankToNull(unit.getScreenCondition()) != null) {
+                String condition = firstNonBlank(unit.getConditionCode(), request.getReceipt().getConditionCode());
+                if (trackingType != TrackingType.IMEI || !"USED".equalsIgnoreCase(condition)
+                        || unit.getBatteryHealthPercent() == null || unit.getBatteryHealthPercent() < 0
+                        || unit.getBatteryHealthPercent() > 100 || blankToNull(unit.getScreenCondition()) == null) {
+                    throw new ApiException(HttpStatus.BAD_REQUEST, "USED_PHONE_CONDITION_INVALID",
+                            "Enter battery health from 0 to 100 and a screen condition for the used phone");
+                }
+            }
             validateSerializedUnitTemplateOverride(request.getCompanyId(), trackingType, productTemplate, unit);
         }
     }
@@ -570,7 +588,9 @@ public class InventoryProductReceiptService {
             unit.setTrackingType(trackingType);
             unit.setUnitIdentifier(trackingType == TrackingType.IMEI ? input.getImei().trim() : input.getSerialNumber().trim());
             unit.setImei(trackingType == TrackingType.IMEI ? input.getImei().trim() : blankToNull(input.getImei()));
-            unit.setSerialNumber(trackingType == TrackingType.SERIAL ? input.getSerialNumber().trim() : blankToNull(input.getSerialNumber()));
+            // The existing secondary scan slot accepts a serial or a second IMEI.
+            unit.setSerialNumber(blankToNull(input.getImei2()) != null
+                    ? input.getImei2().trim() : blankToNull(input.getSerialNumber()));
             unit.setStatus(ProductUnitStatus.AVAILABLE);
             unit.setConditionCode(blankToNull(input.getConditionCode()) == null
                     ? receiptConditionCode
@@ -588,8 +608,12 @@ public class InventoryProductReceiptService {
                     ? null
                     : normalizedTemplate);
             Map<String, Object> attributeOverrides = input.getAttributeOverrides() == null
-                    ? Map.of()
-                    : input.getAttributeOverrides();
+                    ? new HashMap<>()
+                    : new HashMap<>(input.getAttributeOverrides());
+            if (input.getBatteryHealthPercent() != null) {
+                attributeOverrides.put("batteryHealthPercent", input.getBatteryHealthPercent());
+                attributeOverrides.put("screenCondition", input.getScreenCondition().trim());
+            }
             unit.setAttributeOverrides(objectMapper.valueToTree(attributeOverrides));
             boolean hasTemplateCustomization = unit.getTemplateKeyOverride() != null || !attributeOverrides.isEmpty();
             unit.setTemplateOverrideUpdatedBy(hasTemplateCustomization ? actorName : null);
@@ -625,6 +649,10 @@ public class InventoryProductReceiptService {
                             "This IMEI or serial already exists for the company"
                     ));
 
+            if (!unit.getUnitIdentifier().equalsIgnoreCase(existingUnit.getUnitIdentifier())) {
+                throw new ApiException(HttpStatus.CONFLICT, "SERIALIZED_UNIT_DUPLICATE",
+                        "This code is a secondary identifier of another unit");
+            }
             validateExistingUnitCanBeReceivedAgain(existingUnit, unit);
             unit.setProductUnitId(existingUnit.getProductUnitId());
             int updated = productUnitRepository.reactivateForStockIn(unit, existingUnit.getStatus());

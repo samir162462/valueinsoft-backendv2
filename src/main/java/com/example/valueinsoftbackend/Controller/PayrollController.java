@@ -85,7 +85,7 @@ public class PayrollController {
                                                    @PathVariable int companyId,
                                                    @RequestParam(required = false) Integer branchId,
                                                    @RequestParam(required = false, defaultValue = "ALL") String filter) {
-        authorize(principal, companyId, branchId, "payroll.profile.read");
+        authorizeScope(principal, companyId, branchId, "payroll.profile.read");
         return currentSalaryService.listAll(companyId, branchId, filter, principal.getName());
     }
 
@@ -95,14 +95,14 @@ public class PayrollController {
                                                      @RequestParam(required = false) Integer branchId,
                                                      @RequestParam(required = false) Integer employeeId,
                                                      @RequestParam(required = false) Boolean activeOnly) {
-        authorize(principal, companyId, branchId, "payroll.profile.read");
+        authorizeScope(principal, companyId, branchId, "payroll.profile.read");
         return salaryProfileService.listByCompany(companyId, branchId, employeeId, activeOnly);
     }
 
     @PostMapping("/{companyId}/salary-profiles")
     public PayrollSalaryProfile createSalaryProfile(Principal principal, @PathVariable int companyId, @RequestBody PayrollSalaryProfile profile) {
         int branchId = authoritativeBranch(companyId, profile.getUserId(), profile.getBranchId());
-        authorize(principal, companyId, branchId, "payroll.profile.create");
+        authorizeScope(principal, companyId, branchId, "payroll.profile.create");
         profile.setCompanyId(companyId);
         profile.setBranchId(branchId);
         return salaryProfileService.create(principal.getName(), profile);
@@ -114,7 +114,7 @@ public class PayrollController {
                                                     @PathVariable long id,
                                                     @RequestBody PayrollSalaryProfile profile) {
         PayrollSalaryProfile existing = salaryProfileService.get(companyId, id);
-        authorize(principal, companyId, existing.getBranchId(), "payroll.profile.edit");
+        authorizeScope(principal, companyId, existing.getBranchId(), "payroll.profile.edit");
         profile.setCompanyId(companyId);
         profile.setBranchId(existing.getBranchId());
         return salaryProfileService.update(principal.getName(), id, profile);
@@ -123,6 +123,7 @@ public class PayrollController {
     @PostMapping("/{companyId}/salary-profiles/{id}/deactivate")
     public PayrollSalaryProfile deactivateSalaryProfile(Principal principal, @PathVariable int companyId, @PathVariable long id) {
         authorize(principal, companyId, null, "payroll.profile.deactivate");
+        authorizeScope(principal, companyId, salaryProfileService.get(companyId, id).getBranchId(), "payroll.profile.deactivate");
         return salaryProfileService.deactivate(principal.getName(), companyId, id);
     }
 
@@ -168,14 +169,14 @@ public class PayrollController {
                                                @RequestParam(required = false) Integer branchId,
                                                @RequestParam(required = false) Integer employeeId,
                                                @RequestParam(required = false) String status) {
-        authorize(principal, companyId, branchId, "payroll.adjustment.read");
+        authorizeScope(principal, companyId, branchId, "payroll.adjustment.read");
         return adjustmentService.list(companyId, branchId, employeeId, status);
     }
 
     @PostMapping("/{companyId}/adjustments")
     public PayrollAdjustment createAdjustment(Principal principal, @PathVariable int companyId, @RequestBody PayrollAdjustment adjustment) {
         int branchId = authoritativeBranch(companyId, adjustment.getUserId(), adjustment.getBranchId());
-        authorize(principal, companyId, branchId, "payroll.adjustment.create");
+        authorizeScope(principal, companyId, branchId, "payroll.adjustment.create");
         adjustment.setCompanyId(companyId);
         adjustment.setBranchId(branchId);
         return adjustmentService.create(principal.getName(), adjustment);
@@ -184,24 +185,27 @@ public class PayrollController {
     @PostMapping("/{companyId}/adjustments/{id}/approve")
     public PayrollAdjustment approveAdjustment(Principal principal, @PathVariable int companyId, @PathVariable long id) {
         authorize(principal, companyId, null, "payroll.adjustment.approve");
+        authorizeScope(principal, companyId, adjustmentService.get(companyId, id).getBranchId(), "payroll.adjustment.approve");
         return adjustmentService.approve(principal.getName(), companyId, id);
     }
 
     @PostMapping("/{companyId}/adjustments/{id}/reject")
     public PayrollAdjustment rejectAdjustment(Principal principal, @PathVariable int companyId, @PathVariable long id) {
         authorize(principal, companyId, null, "payroll.adjustment.approve");
+        authorizeScope(principal, companyId, adjustmentService.get(companyId, id).getBranchId(), "payroll.adjustment.approve");
         return adjustmentService.reject(principal.getName(), companyId, id);
     }
 
     @PostMapping("/{companyId}/adjustments/{id}/cancel")
     public PayrollAdjustment cancelAdjustment(Principal principal, @PathVariable int companyId, @PathVariable long id) {
         authorize(principal, companyId, null, "payroll.adjustment.approve");
+        authorizeScope(principal, companyId, adjustmentService.get(companyId, id).getBranchId(), "payroll.adjustment.approve");
         return adjustmentService.cancel(principal.getName(), companyId, id);
     }
 
     @PostMapping("/{companyId}/runs/generate")
     public PayrollRun generateRun(Principal principal, @PathVariable int companyId, @RequestBody PayrollRun run) {
-        authorize(principal, companyId, run.getBranchId(), "payroll.run.create");
+        authorizeScope(principal, companyId, run.getBranchId(), "payroll.run.create");
         run.setCompanyId(companyId);
         return runService.generate(principal.getName(), run);
     }
@@ -210,7 +214,7 @@ public class PayrollController {
     public List<PayrollRun> ensureCurrentRuns(Principal principal,
                                               @PathVariable int companyId,
                                               @RequestParam(required = false) Integer branchId) {
-        authorize(principal, companyId, branchId, "payroll.run.create");
+        authorizeScope(principal, companyId, branchId, "payroll.run.create");
         return automationService.ensureCurrentRuns(principal.getName(), companyId, branchId);
     }
 
@@ -219,19 +223,19 @@ public class PayrollController {
                                  @PathVariable int companyId,
                                  @RequestParam(required = false) Integer branchId,
                                  @RequestParam(required = false) String status) {
-        authorize(principal, companyId, branchId, "payroll.run.read");
+        authorizeScope(principal, companyId, branchId, "payroll.run.read");
         return runService.list(companyId, branchId, status);
     }
 
     @GetMapping("/{companyId}/runs/{id}")
     public PayrollRun run(Principal principal, @PathVariable int companyId, @PathVariable long id) {
-        authorize(principal, companyId, null, "payroll.run.read");
+        authorizeRun(principal, companyId, id, "payroll.run.read");
         return runService.get(companyId, id);
     }
 
     @GetMapping("/{companyId}/runs/{id}/lines")
     public List<PayrollRunLine> runLines(Principal principal, @PathVariable int companyId, @PathVariable long id) {
-        authorize(principal, companyId, null, "payroll.run.read");
+        authorizeRun(principal, companyId, id, "payroll.run.read");
         return runService.listLines(companyId, id);
     }
 
@@ -239,20 +243,20 @@ public class PayrollController {
     public List<PayrollAttendanceSnapshot> attendanceSnapshots(Principal principal,
                                                                @PathVariable int companyId,
                                                                @PathVariable long id) {
-        authorize(principal, companyId, null, "payroll.run.read");
+        authorizeRun(principal, companyId, id, "payroll.run.read");
         runService.get(companyId, id);
         return dbPayroll.listAttendanceSnapshots(companyId, id);
     }
 
     @PostMapping("/{companyId}/runs/{id}/recalculate")
     public PayrollRun recalculateRun(Principal principal, @PathVariable int companyId, @PathVariable long id) {
-        authorize(principal, companyId, null, "payroll.run.recalculate");
+        authorizeRun(principal, companyId, id, "payroll.run.recalculate");
         return runService.recalculate(principal.getName(), companyId, id);
     }
 
     @PostMapping("/{companyId}/runs/{id}/approve")
     public PayrollRun approveRun(Principal principal, @PathVariable int companyId, @PathVariable long id) {
-        authorize(principal, companyId, null, "payroll.run.approve");
+        authorizeRun(principal, companyId, id, "payroll.run.approve");
         return runService.approve(principal.getName(), companyId, id);
     }
 
@@ -261,19 +265,19 @@ public class PayrollController {
                                        @PathVariable int companyId,
                                        @PathVariable long id,
                                        @RequestParam(required = false) UUID fiscalPeriodId) {
-        authorize(principal, companyId, null, "payroll.run.post");
+        authorizeRun(principal, companyId, id, "payroll.run.post");
         return runService.postToFinance(principal.getName(), companyId, id, fiscalPeriodId, postingService);
     }
 
     @PostMapping("/{companyId}/runs/{id}/cancel")
     public PayrollRun cancelRun(Principal principal, @PathVariable int companyId, @PathVariable long id) {
-        authorize(principal, companyId, null, "payroll.run.recalculate");
+        authorizeRun(principal, companyId, id, "payroll.run.recalculate");
         return runService.cancel(principal.getName(), companyId, id);
     }
 
     @PostMapping("/{companyId}/runs/{id}/reverse")
     public PayrollRun reverseRun(Principal principal, @PathVariable int companyId, @PathVariable long id) {
-        authorize(principal, companyId, null, "payroll.run.reverse");
+        authorizeRun(principal, companyId, id, "payroll.run.reverse");
         return runService.reverse(principal.getName(), companyId, id);
     }
 
@@ -283,7 +287,7 @@ public class PayrollController {
                                  @PathVariable long id,
                                  @RequestParam(required = false) UUID fiscalPeriodId,
                                  @RequestBody PayrollPayment payment) {
-        authorize(principal, companyId, null, "payroll.payment.create");
+        authorizeRun(principal, companyId, id, "payroll.payment.create");
         return paymentService.payAll(principal.getName(), companyId, id, payment, fiscalPeriodId);
     }
 
@@ -293,7 +297,7 @@ public class PayrollController {
                                       @PathVariable long id,
                                       @RequestParam(required = false) UUID fiscalPeriodId,
                                       @RequestBody Map<String, Object> payload) {
-        authorize(principal, companyId, null, "payroll.payment.create");
+        authorizeRun(principal, companyId, id, "payroll.payment.create");
         return paymentService.payEmployee(
                 principal.getName(),
                 companyId,
@@ -308,13 +312,19 @@ public class PayrollController {
 
     @GetMapping("/{companyId}/runs/{id}/payments")
     public List<PayrollPayment> payments(Principal principal, @PathVariable int companyId, @PathVariable long id) {
-        authorize(principal, companyId, null, "payroll.payment.read");
+        authorizeRun(principal, companyId, id, "payroll.payment.read");
         return paymentService.list(companyId, id);
     }
 
     @GetMapping("/{companyId}/payments/{paymentId}/lines")
     public List<PayrollPaymentLine> paymentLines(Principal principal, @PathVariable int companyId, @PathVariable long paymentId) {
         authorize(principal, companyId, null, "payroll.payment.read");
+        PayrollPayment payment = dbPayroll.getPayment(companyId, paymentId);
+        if (payment == null) {
+            throw new com.example.valueinsoftbackend.ExceptionPack.ApiException(
+                    org.springframework.http.HttpStatus.NOT_FOUND, "PAYROLL_PAYMENT_NOT_FOUND", "Payment not found");
+        }
+        authorizeRun(principal, companyId, payment.getPayrollRunId(), "payroll.payment.read");
         return paymentService.listLines(companyId, paymentId);
     }
 
@@ -323,7 +333,7 @@ public class PayrollController {
                                           @PathVariable int companyId,
                                           @RequestParam(required = false) String entityType,
                                           @RequestParam(required = false) String entityId) {
-        authorize(principal, companyId, null, "payroll.audit.read");
+        authorizeScope(principal, companyId, null, "payroll.audit.read");
         return dbPayroll.listAuditLogs(companyId, entityType, entityId);
     }
 
@@ -332,7 +342,7 @@ public class PayrollController {
                                           @PathVariable int companyId,
                                           @PathVariable long id,
                                           @PathVariable int employeeId) {
-        authorize(principal, companyId, null, "payroll.run.read");
+        authorizeRun(principal, companyId, id, "payroll.run.read");
         byte[] pdf = heavyOperations.execute(companyId, Operation.PDF, () -> {
             PayrollRun run = runService.get(companyId, id);
             PayrollRunLine line = runService.listLines(companyId, id).stream()
@@ -362,6 +372,21 @@ public class PayrollController {
                 .header(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=payslip-" + id + "-" + employeeId + ".pdf")
                 .contentType(MediaType.APPLICATION_PDF)
                 .body(pdf);
+    }
+
+    private void authorizeRun(Principal principal, int companyId, long runId, String capability) {
+        authorize(principal, companyId, null, capability);
+        authorizeScope(principal, companyId, runService.get(companyId, runId).getBranchId(), capability);
+    }
+
+    private void authorizeScope(Principal principal, int companyId, Integer branchId, String capability) {
+        authorize(principal, companyId, branchId, capability);
+        // An omitted filter reads or changes all branches, even for a single company-wide run.
+        if (branchId == null) {
+            for (int branch : dbPayroll.companyBranchIds(companyId)) {
+                authorize(principal, companyId, branch, capability);
+            }
+        }
     }
 
     private void authorize(Principal principal, int companyId, Integer branchId, String capability) {

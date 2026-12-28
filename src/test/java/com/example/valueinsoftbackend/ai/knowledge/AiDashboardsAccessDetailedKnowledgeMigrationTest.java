@@ -24,7 +24,7 @@ class AiDashboardsAccessDetailedKnowledgeMigrationTest {
     void seedsDetailedDashboardsAndAccessKnowledgeIntoBothRagStores() throws Exception {
         ClassPathResource resource = new ClassPathResource(MIGRATION);
         assertTrue(resource.exists());
-        String sql = new String(resource.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        String sql = new String(resource.getInputStream().readAllBytes(), StandardCharsets.UTF_8).replace("\r\n", "\n");
 
         Matcher matcher = SEED_ROW.matcher(sql);
         Set<String> documentIds = new HashSet<>();

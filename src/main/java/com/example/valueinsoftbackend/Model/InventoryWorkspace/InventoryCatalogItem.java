@@ -16,6 +16,7 @@ public class InventoryCatalogItem {
     private String nameAr;
     private String nameEn;
     private String itemType;
+    private String baseUomCode;
     private String lifecycleStatus;
     private String sku;
     private String barcode;

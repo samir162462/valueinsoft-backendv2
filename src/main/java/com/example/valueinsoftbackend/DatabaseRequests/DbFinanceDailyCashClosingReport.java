@@ -77,14 +77,15 @@ public class DbFinanceDailyCashClosingReport {
         }
     }
 
+    // POS stores orderTotal after discounts, orderIncome as profit and refunds separately.
     public SalesTotals fetchSalesTotals(DailyCashClosingReportRequest request) {
         MapSqlParameterSource params = baseParams(request);
         String sql = """
                 SELECT COUNT(*) AS invoice_count,
-                       COALESCE(SUM(COALESCE(o."orderTotal", 0)::numeric), 0) AS gross_sales,
+                       COALESCE(SUM(COALESCE(o."orderTotal", 0)::numeric + COALESCE(o."orderDiscount", 0)::numeric), 0) AS gross_sales,
                        COALESCE(SUM(COALESCE(o."orderDiscount", 0)::numeric), 0) AS discounts,
                        COALESCE(SUM(COALESCE(o."orderBouncedBack", 0)::numeric), 0) AS returns_amount,
-                       COALESCE(SUM(COALESCE(o."orderIncome", o."orderTotal" - COALESCE(o."orderDiscount", 0), 0)::numeric), 0) AS net_sales,
+                       COALESCE(SUM((COALESCE(o."orderTotal", 0)::numeric - COALESCE(o."orderBouncedBack", 0)::numeric)), 0) AS net_sales,
                        COALESCE(SUM(CASE WHEN COALESCE(o."orderBouncedBack", 0)::numeric > 0 THEN 1 ELSE 0 END), 0) AS returns_count
                 FROM %s o
                 LEFT JOIN %s sh ON sh."PosSOID" = o.shift_id
@@ -105,10 +106,10 @@ public class DbFinanceDailyCashClosingReport {
         String sql = """
                 SELECT COALESCE(NULLIF(o."orderType", ''), 'Unknown') AS payment_method,
                        COUNT(*) AS invoice_count,
-                       COALESCE(SUM(COALESCE(o."orderTotal", 0)::numeric), 0) AS gross_amount,
+                       COALESCE(SUM(COALESCE(o."orderTotal", 0)::numeric + COALESCE(o."orderDiscount", 0)::numeric), 0) AS gross_amount,
                        COALESCE(SUM(COALESCE(o."orderDiscount", 0)::numeric), 0) AS discount_amount,
                        COALESCE(SUM(COALESCE(o."orderBouncedBack", 0)::numeric), 0) AS return_amount,
-                       COALESCE(SUM(COALESCE(o."orderIncome", o."orderTotal" - COALESCE(o."orderDiscount", 0), 0)::numeric), 0) AS net_amount
+                       COALESCE(SUM((COALESCE(o."orderTotal", 0)::numeric - COALESCE(o."orderBouncedBack", 0)::numeric)), 0) AS net_amount
                 FROM %s o
                 LEFT JOIN %s sh ON sh."PosSOID" = o.shift_id
                 WHERE %s
@@ -211,10 +212,10 @@ public class DbFinanceDailyCashClosingReport {
                        COALESCE(NULLIF(TRIM(CONCAT_WS(' ', u."firstName", u."lastName")), ''), o."salesUser") AS cashier,
                        COALESCE(NULLIF(o."clientName", ''), c."clientName", 'Walk-in') AS customer,
                        COALESCE(NULLIF(o."orderType", ''), 'Unknown') AS payment_method,
-                       COALESCE(o."orderTotal", 0)::numeric AS gross_amount,
+                       COALESCE(o."orderTotal", 0)::numeric + COALESCE(o."orderDiscount", 0)::numeric AS gross_amount,
                        COALESCE(o."orderDiscount", 0)::numeric AS discount_amount,
                        COALESCE(o."orderBouncedBack", 0)::numeric AS return_amount,
-                       COALESCE(o."orderIncome", o."orderTotal" - COALESCE(o."orderDiscount", 0), 0)::numeric AS net_amount,
+                       (COALESCE(o."orderTotal", 0)::numeric - COALESCE(o."orderBouncedBack", 0)::numeric) AS net_amount,
                        COALESCE(sh.status, 'completed') AS status
                 FROM %s o
                 LEFT JOIN %s sh ON sh."PosSOID" = o.shift_id
@@ -303,10 +304,10 @@ public class DbFinanceDailyCashClosingReport {
         List<String> clauses = new ArrayList<>();
         clauses.add("o.\"orderTime\" >= :fromTs");
         clauses.add("o.\"orderTime\" < :toTs");
-        clauses.add("(:cashierId IS NULL OR o.\"salesUser\" = :cashierId)");
-        clauses.add("(:shiftId IS NULL OR o.shift_id = :shiftId)");
-        clauses.add("(:paymentMethod IS NULL OR LOWER(COALESCE(o.\"orderType\", '')) = :paymentMethod)");
-        clauses.add("(:status IS NULL OR LOWER(COALESCE(sh.status, '')) = :status)");
+        clauses.add("(CAST(:cashierId AS VARCHAR) IS NULL OR o.\"salesUser\" = :cashierId)");
+        clauses.add("(CAST(:shiftId AS BIGINT) IS NULL OR o.shift_id = :shiftId)");
+        clauses.add("(CAST(:paymentMethod AS VARCHAR) IS NULL OR LOWER(COALESCE(o.\"orderType\", '')) = :paymentMethod)");
+        clauses.add("(CAST(:status AS VARCHAR) IS NULL OR LOWER(COALESCE(sh.status, '')) = :status)");
         return String.join(" AND ", clauses);
     }
 

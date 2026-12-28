@@ -29,6 +29,12 @@ public class DbFinanceReconciliation {
         this.namedParameterJdbcTemplate = namedParameterJdbcTemplate;
     }
 
+    public List<Integer> companyBranchIds(int companyId) {
+        return namedParameterJdbcTemplate.queryForList(
+                "SELECT \"branchId\" FROM public.\"Branch\" WHERE \"companyId\" = :companyId",
+                new MapSqlParameterSource("companyId", companyId), Integer.class);
+    }
+
     public FinanceReconciliationRunItem createRun(FinanceReconciliationRunCreateRequest request,
                                                   Integer actorUserId) {
         UUID runId = namedParameterJdbcTemplate.queryForObject(
@@ -108,7 +114,7 @@ public class DbFinanceReconciliation {
                         "WHERE l.company_id = :companyId " +
                         "AND j.status = 'posted' " +
                         "AND l.posting_date BETWEEN :periodStart AND :periodEnd " +
-                        "AND (:branchId IS NULL OR l.branch_id = :branchId) " +
+                        "AND (CAST(:branchId AS INTEGER) IS NULL OR l.branch_id = :branchId) " +
                         "AND NOT EXISTS ( " +
                         "SELECT 1 FROM public.finance_reconciliation_item existing " +
                         "WHERE existing.company_id = l.company_id " +
@@ -148,8 +154,8 @@ public class DbFinanceReconciliation {
                             "VALUES (:companyId, :branchId, :reconciliationType, :sourceSystem, :externalReference, " +
                             ":sourceDate, :amount, :currencyCode, :description, CAST(:rawPayload AS jsonb), 'imported', " +
                             ":actorUserId, :actorUserId) " +
-                            "ON CONFLICT (company_id, reconciliation_type, source_system, external_reference) " +
-                            "DO UPDATE SET branch_id = EXCLUDED.branch_id, " +
+                            "ON CONFLICT (company_id, branch_id, reconciliation_type, source_system, external_reference) " +
+                            "DO UPDATE SET " +
                             "source_date = EXCLUDED.source_date, amount = EXCLUDED.amount, " +
                             "currency_code = EXCLUDED.currency_code, description = EXCLUDED.description, " +
                             "raw_payload = EXCLUDED.raw_payload, status = 'imported', updated_by = :actorUserId " +
@@ -233,7 +239,7 @@ public class DbFinanceReconciliation {
                         "s.reconciliation_source_item_id, s.external_reference, s.amount AS source_amount, " +
                         "l.journal_line_id, ABS(l.debit_amount - l.credit_amount) AS ledger_amount " +
                         "FROM public.finance_reconciliation_source_item s " +
-                        "JOIN public.finance_journal_line l ON l.company_id = s.company_id " +
+                        "JOIN public.finance_journal_line l ON l.company_id = s.company_id AND l.branch_id IS NOT DISTINCT FROM s.branch_id " +
                         "AND l.posting_date BETWEEN :periodStart AND :periodEnd " +
                         "AND l.currency_code = s.currency_code " +
                         "AND (LOWER(l.payment_id) = s.external_reference OR LOWER(l.source_id) = s.external_reference) " +
@@ -242,8 +248,8 @@ public class DbFinanceReconciliation {
                         "WHERE s.company_id = :companyId " +
                         "AND s.reconciliation_type = :reconciliationType " +
                         "AND s.source_date BETWEEN :periodStart AND :periodEnd " +
-                        "AND (:branchId IS NULL OR s.branch_id = :branchId OR s.branch_id IS NULL) " +
-                        "AND (:branchId IS NULL OR l.branch_id = :branchId) " +
+                        "AND (CAST(:branchId AS INTEGER) IS NULL OR s.branch_id = :branchId) " +
+                        "AND (CAST(:branchId AS INTEGER) IS NULL OR l.branch_id = :branchId) " +
                         "AND j.status = 'posted' " +
                         "AND l.account_id IN (SELECT account_id FROM public.finance_account_mapping " +
                         "WHERE company_id = :companyId AND mapping_key IN (:mappingKeys) AND status = 'active' " +
@@ -286,7 +292,7 @@ public class DbFinanceReconciliation {
                         ":actorUserId, :actorUserId FROM public.finance_reconciliation_source_item s " +
                         "WHERE s.company_id = :companyId AND s.reconciliation_type = :reconciliationType " +
                         "AND s.source_date BETWEEN :periodStart AND :periodEnd " +
-                        "AND (:branchId IS NULL OR s.branch_id = :branchId OR s.branch_id IS NULL) " +
+                        "AND (CAST(:branchId AS INTEGER) IS NULL OR s.branch_id = :branchId) " +
                         "AND NOT EXISTS (SELECT 1 FROM public.finance_reconciliation_item i " +
                         "WHERE i.company_id = s.company_id AND i.reconciliation_run_id = :reconciliationRunId " +
                         "AND i.reconciliation_source_item_id = s.reconciliation_source_item_id)",
@@ -422,7 +428,7 @@ public class DbFinanceReconciliation {
                         .addValue("reconciliationItemId", reconciliationItemId)
                         .addValue("resolutionStatus", resolutionStatus)
                         .addValue("resolutionNote", resolutionNote)
-                        .addValue("proofFileKey", request.getProofFileKey())
+                        .addValue("proofFileKey", request.getProofFileKey(), java.sql.Types.VARCHAR)
                         .addValue("proofFileName", request.getProofFileName())
                         .addValue("proofFileType", request.getProofFileType())
                         .addValue("proofFileSize", request.getProofFileSize())

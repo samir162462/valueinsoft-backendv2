@@ -13,10 +13,13 @@ import com.example.valueinsoftbackend.pos.offline.model.PosSyncBatchModel;
 import com.example.valueinsoftbackend.pos.offline.repository.OfflineOrderImportRepository;
 import com.example.valueinsoftbackend.pos.offline.repository.PosSyncBatchRepository;
 import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import com.google.gson.JsonPrimitive;
+import com.google.gson.JsonSerializer;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.dao.DuplicateKeyException;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -46,7 +49,11 @@ public class PosOfflineSyncService {
         private final OfflineOrderValidationProcessor validationProcessor;
         private final OfflineOrderPostingProcessor postingProcessor;
         private final OfflinePosProperties props;
-        private final Gson gson = new Gson();
+        private final TransactionTemplate intake;
+        private final Gson gson = new GsonBuilder()
+                        .registerTypeAdapter(Instant.class,
+                                (JsonSerializer<Instant>) (value, type, context) -> new JsonPrimitive(value.toString()))
+                        .create();
 
         /**
          * Constructs a new PosOfflineSyncService with all required internal processors and services.
@@ -61,6 +68,7 @@ public class PosOfflineSyncService {
          * @param singleOrderProcessor the processor for the initial skeleton phase
          * @param validationProcessor the processor for the business validation phase
          * @param postingProcessor    the processor for the final database posting phase
+         * @param intake transaction boundary for batch intake
          * @param props               the configuration properties for offline sync
          */
         public PosOfflineSyncService(PosSyncBatchRepository batchRepo,
@@ -73,7 +81,8 @@ public class PosOfflineSyncService {
                         OfflineSingleOrderProcessor singleOrderProcessor,
                         OfflineOrderValidationProcessor validationProcessor,
                         OfflineOrderPostingProcessor postingProcessor,
-                        OfflinePosProperties props) {
+                        OfflinePosProperties props, TransactionTemplate intake) {
+                this.intake = intake;
                 this.batchRepo = batchRepo;
                 this.importRepo = importRepo;
                 this.deviceService = deviceService;
@@ -97,7 +106,6 @@ public class PosOfflineSyncService {
          * @return the result of the batch upload reception
          * @throws OfflineSyncException if sync is disabled, the batch is too large, or hardware is ineligible
          */
-        @Transactional
         public OfflineSyncUploadResponse uploadOfflineSync(OfflineSyncUploadRequest request, String principalName) {
                 log.info("Starting offline sync upload: clientBatchId={}, companyId={}, branchId={}, orders={}",
                                 request.clientBatchId(), request.companyId(), request.branchId(), request.orders().size());
@@ -122,6 +130,26 @@ public class PosOfflineSyncService {
                 // 4. Validate batch basic fields
                 validationService.validateBatch(request);
 
+                // Commit intake before processors claim imports. A failed posting must
+                // roll back the sale without losing the batch and its failure state.
+                Long batchId = intake.execute(status -> storeBatch(request, principalName));
+                runImmediateLifecycle(request.companyId(), request.branchId(), batchId);
+                PosSyncBatchModel completedBatch = batchRepo.findById(request.companyId(), request.branchId(), batchId)
+                                .orElseThrow(() -> new OfflineSyncException(
+                                                "BATCH_NOT_FOUND", "Sync batch not found after upload: " + batchId));
+
+                return new OfflineSyncUploadResponse(
+                                batchId, request.clientBatchId(),
+                                completedBatch.status(),
+                                completedBatch.totalOrders(),
+                                completedBatch.syncedOrders(),
+                                completedBatch.failedOrders(),
+                                completedBatch.duplicateOrders(),
+                                completedBatch.needsReviewOrders(),
+                                uploadResultsFromImports(request.companyId(), request.branchId(), batchId));
+        }
+
+        private Long storeBatch(OfflineSyncUploadRequest request, String principalName) {
                 // 5. Create sync batch record
                 Long batchId = batchRepo.insertBatch(
                                 request.companyId(), request.branchId(),
@@ -150,20 +178,7 @@ public class PosOfflineSyncService {
                                 "Received batch with " + request.orders().size() + " orders from " + principalName,
                                 null);
 
-                runImmediateLifecycle(request.companyId(), request.branchId(), batchId);
-                PosSyncBatchModel completedBatch = batchRepo.findById(request.companyId(), request.branchId(), batchId)
-                                .orElseThrow(() -> new OfflineSyncException(
-                                                "BATCH_NOT_FOUND", "Sync batch not found after upload: " + batchId));
-
-                return new OfflineSyncUploadResponse(
-                                batchId, request.clientBatchId(),
-                                completedBatch.status(),
-                                completedBatch.totalOrders(),
-                                completedBatch.syncedOrders(),
-                                completedBatch.failedOrders(),
-                                completedBatch.duplicateOrders(),
-                                completedBatch.needsReviewOrders(),
-                                uploadResultsFromImports(request.companyId(), request.branchId(), batchId));
+                return batchId;
         }
 
         private void runImmediateLifecycle(Long companyId, Long branchId, Long batchId) {

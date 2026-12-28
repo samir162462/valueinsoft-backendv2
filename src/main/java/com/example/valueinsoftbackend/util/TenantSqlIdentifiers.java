@@ -272,6 +272,28 @@ public final class TenantSqlIdentifiers {
         return companySchema(companyId) + ".inventory_template_attribute";
     }
 
+    /** Read-only bindings for the catalog and product commands. Keep published snapshots immutable. */
+    public static String inventoryTemplateAttributeReadSource(int companyId) {
+        return """
+                (SELECT template_id, attribute_id, display_order, is_required, group_key, default_value_jsonb
+                   FROM %1$s
+                 UNION ALL
+                 SELECT t.template_id, a.attribute_id, CASE a.attribute_key WHEN 'color' THEN 21 ELSE 22 END,
+                        false, 'identity', NULL::jsonb
+                   FROM %2$s t
+                   JOIN %3$s a USING (business_line_key)
+                  WHERE t.template_key IN ('mobile_device', 'mobile_accessory')
+                    AND to_jsonb(t)->>'publication_state' = 'PUBLISHED'
+                    AND a.attribute_key IN ('color', 'size') AND a.data_type = 'TEXT'
+                    AND NOT EXISTS (
+                        SELECT 1 FROM %1$s b JOIN %3$s prior USING (attribute_id)
+                         WHERE b.template_id = t.template_id
+                           AND replace(lower(prior.attribute_key), 'colour', 'color') = a.attribute_key
+                    ))
+                """.formatted(inventoryTemplateAttributeTable(companyId), inventoryProductTemplateTable(companyId),
+                inventoryAttributeDefinitionTable(companyId));
+    }
+
     public static String inventoryProductAttributeValueTable(int companyId) {
         return companySchema(companyId) + ".inventory_product_attribute_value";
     }

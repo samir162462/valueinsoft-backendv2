@@ -187,7 +187,7 @@ public class NotificationTaskScheduler implements SmartLifecycle {
         scheduleOperatingTransition();
     }
 
-    private void arm(NotificationWorkerTask task) {
+    private synchronized void arm(NotificationWorkerTask task) {
         Duration initialDelay = resourceSaverProperties.isEventDriven() && task.eventDriven()
                 ? Duration.ZERO : task.initialDelay();
         ScheduledFuture<?> future = scheduler.scheduleWithFixedDelay(
@@ -199,7 +199,7 @@ public class NotificationTaskScheduler implements SmartLifecycle {
         log.info("Notification worker armed: {} (delay={})", task.workerName(), task.delay());
     }
 
-    private void park(NotificationWorkerTask task) {
+    private synchronized void park(NotificationWorkerTask task) {
         ScheduledFuture<?> future = scheduled.remove(task.workerName());
         if (future != null) {
             // false: let an in-flight cycle finish its transaction rather than interrupting it.
@@ -228,9 +228,13 @@ public class NotificationTaskScheduler implements SmartLifecycle {
             boolean keepArmed = task.runEventDrivenCycle();
             discoveryCompleted.add(task.workerName());
             if (!keepArmed) {
-                handledWorkVersions.put(task.workerName(), startedVersion);
-                if (workSignal.version(component) <= startedVersion) {
-                    park(task);
+                // A zero-delay cycle can finish before arm publishes its future.
+                // Serialize the idle decision with publication and workAvailable.
+                synchronized (this) {
+                    handledWorkVersions.put(task.workerName(), startedVersion);
+                    if (workSignal.version(component) <= startedVersion) {
+                        park(task);
+                    }
                 }
             }
         } catch (Exception ex) {

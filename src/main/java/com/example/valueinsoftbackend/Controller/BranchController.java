@@ -152,14 +152,22 @@ public class BranchController {
     public ResponseEntity<Object> isActiveBranch(@PathVariable("branchId") @Positive int branchId,
                                                  Principal principal) {
         Branch branch = branchService.getBranchById(branchId);
-        authorizationService.assertAuthenticatedCapability(
-                principal.getName(),
-                branch.getBranchOfCompanyId(),
-                branchId,
-                "company.settings.read"
-        );
+        int companyId = branch.getBranchOfCompanyId();
+        boolean canReadSettings = authorizationService.hasAuthenticatedCapability(
+                principal.getName(), companyId, branchId, "company.settings.read");
+        if (!canReadSettings) {
+            authorizationService.assertAuthenticatedCapability(
+                    principal.getName(), companyId, branchId, "pos.sale.create");
+        }
 
         Map<String, Object> details = subscriptionService.isActive(branchId);
+        if (!canReadSettings) {
+            // Checkout needs the branch gate, never the subscription or billing details.
+            Map<String, Object> status = new java.util.HashMap<>();
+            status.put("active", Boolean.TRUE.equals(details.get("active")));
+            status.put("tenantStatus", details.get("tenantStatus"));
+            return ResponseEntity.status(HttpStatus.ACCEPTED).body(status);
+        }
         return ResponseEntity.status(HttpStatus.ACCEPTED).body(details);
     }
 
