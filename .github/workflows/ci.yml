@@ -58,7 +58,7 @@ jobs:
       - name: Require a working Docker engine
         run: docker info
       - name: Run all PostgreSQL Test and IT suites
-        run: mvn -B --no-transfer-progress test -Dsurefire.excludedGroups= -Dgroups=postgres
+        run: mvn -B --no-transfer-progress test -Dsurefire.excludedGroups= -Dgroups=postgres -Dopenitems.soak.enabled=true
       - name: Require every container suite to pass without skips
         if: always()
         run: python3 scripts/verify_test_reports.py --group postgres
