@@ -59,7 +59,7 @@ class FlywayLocalPostgresSmokeTest {
                     LIMIT 1
                     """)) {
                 assertTrue(resultSet.next());
-                assertEquals("220", resultSet.getString(1));
+                assertEquals("235", resultSet.getString(1));
             }
             try (ResultSet resultSet = statement.executeQuery("""
                     SELECT to_regprocedure('public.provision_branch_legacy_tables(integer,integer)') IS NOT NULL,
